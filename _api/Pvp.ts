@@ -32,6 +32,11 @@ export const dailyPts = (rank: number, total: number) => rank === 1 ? 50 : rank 
 /** 连续挑战加成（%）：连续每天至少打 1 场 → 每天 +2%，最多 +10%；streak = 截至今天连续的天数（昨天打了今天还没打也算，断一天清零） */
 export const streakBonus = (streak: number) => Math.min(10, 2 * Math.max(0, streak));
 export const liveStreak = (streak: number, lastDay: number, today: number) => lastDay >= today - 1 ? streak : 0;
+/** 打完一场后的连续天数（多人与排行.md【定】用户 21:02）：只有打完的一场（清空 / 时间到）才算这天打过；中途退出 / 超时没交 / 校验没过 = counted false → 不变 */
+export function nextStreak(streak: number, lastDay: number, today: number, counted: boolean): { streak: number; lastDay: number } {
+  if (!counted) return { streak, lastDay };
+  return { streak: lastDay === today ? streak : lastDay === today - 1 ? streak + 1 : 1, lastDay: today };
+}
 export function powerOf(best: number, dsum: number, rating: number, streak: number) {
   return Math.round((Math.max(0, best) * 10 + Math.min(DAILY_PTS_MAX, dsum) + rating) * (1 + streakBonus(streak) / 100));
 }
@@ -82,7 +87,9 @@ export interface Offer { key: string; id: string; name: string; face: number; ra
 export interface League { rating: number; best: number; power: number; parts: PowerParts; streak: number; today: number; refreshLeft: number; offers: Offer[];
   board: { top: { name: string; face: number; power: number; you?: boolean; tier?: number }[]; total: number; ahead: number; me: number };
   defense: { n: number; delta: number } | null; settle: { week: number; rank: number; total: number; coins: number; tier: number } | null; tier: number; day: number }
-/** 合并战力榜：服务器真人前 5 + 我（ahead = 战力比我高的真人数）+ 机器人；和周结算同一算法 */
+/** 战力榜列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
+export const POWER_N = 100;
+/** 合并战力榜：服务器真人前 100 + 我（ahead = 战力比我高的真人数）+ 机器人；和周结算同一算法 */
 export function mergePower(week: number, myPower: number, me: { name: string; face: number }, srv: League['board'] | null, ms: number | null) {
   const realOthers = srv ? Math.max(0, srv.total - 1) : 0;
   const bl = powerBots(week, realOthers, ms);
@@ -91,6 +98,43 @@ export function mergePower(week: number, myPower: number, me: { name: string; fa
   const rows: R[] = bl.map(b => ({ name: '', face: 0, power: b.power, me: false, seed: b.seed }));
   if (srv) for (const t of srv.top) if (!t.you) rows.push({ name: t.name, face: t.face, power: t.power, me: false, seed: -1, tier: t.tier });
   rows.sort((a, b) => b.power - a.power);
-  if (rank <= 5) rows.splice(rank - 1, 0, { name: me.name, face: me.face, power: myPower, me: true, seed: -1 });
-  return { top: rows.slice(0, 5).map((r, i) => ({ ...r, rank: i + 1 })), rank, total: realOthers + bl.length + 1 };
+  if (rank <= POWER_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, power: myPower, me: true, seed: -1 });
+  return { top: rows.slice(0, POWER_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total: realOthers + bl.length + 1 };
+}
+
+// ---- 关卡进度榜（v22 补，用户 2026-11-29 03:22：排行榜默认就是推图的关卡进度榜）----
+// 死榜：按最高关（内部关号，显示用 Shop.showSort）降序；同关先到达的在前。机器人 = LV_BOTS − 真人数（和战力榜同一量级、同一补位做法）。
+export const LV_BOTS = 120;
+export const LV_EPOCH = 20780;   // 2026-11-23：机器人从这天起「开始玩」，之后每天慢慢涨
+export const LV_CAP = 390;       // 关卡表到第 400 关
+export const LV_N = 100;         // 榜上列前 100
+export interface LBot { seed: number; best: number }
+/** 第 i 个机器人在 day 那天的最高关：起点（大多数 4–60 关，少数高手 150–260 关）+ 增长（先快后慢，约 1/4 已经不玩了，停在起点） */
+export function lvBotBest(i: number, day: number) {
+  const r = prng(hash2(i, 55001));
+  const start = i < 8 ? 150 + Math.round(110 * r()) : 4 + Math.round(110 * Math.pow(r(), 2));
+  const quit = r() < 0.25, rate = quit ? 0 : 0.4 + 2.6 * Math.pow(r(), 1.5);   // 每天几关（刚开始的速度）
+  const d = Math.max(0, day - LV_EPOCH);
+  return Math.max(1, Math.min(LV_CAP, Math.floor(start + rate * 40 * Math.log(1 + d / 40))));
+}
+/** 关卡榜机器人（按种子固定，随日期涨）：按最高关降序，真人多一个少一个（去掉最低的） */
+export function levelBots(day: number, realOthers: number): LBot[] {
+  const out: LBot[] = [];
+  for (let i = 0; i < LV_BOTS; i++) out.push({ seed: hash2(i, 61001), best: lvBotBest(i, day) });
+  out.sort((a, b) => b.best - a.best);
+  return out.slice(0, Math.max(0, LV_BOTS - realOthers));
+}
+/** 服务器 /api/hj/pvp/lvboard：真人前 100（同关先到达在前）+ 真人总数 + 除我以外的真人数 + 排在我前面的真人数 + 服务器认的我的最高关 */
+export interface LvBoard { top: { name: string; face: number; best: number; you?: boolean }[]; total: number; others: number; ahead: number; me: number }
+/** 合并关卡榜：真人前 100 + 机器人 + 我（myBest = 本机最高关；0 = 还没过关，不上榜）。同关：机器人算先到（排我前面），真人按服务器的先后 */
+export function mergeLevel(day: number, myBest: number, me: { name: string; face: number }, srv: LvBoard | null) {
+  const realOthers = srv ? Math.max(0, srv.others) : 0;
+  const bl = levelBots(day, realOthers), has = myBest > 0;
+  const rank = has ? 1 + (srv ? srv.ahead : 0) + bl.filter(b => b.best >= myBest).length : 0;
+  type R = { name: string; face: number; best: number; me: boolean; seed: number };
+  const rows: R[] = bl.map(b => ({ name: '', face: 0, best: b.best, me: false, seed: b.seed }));
+  if (srv) for (const t of srv.top) if (!t.you) rows.push({ name: t.name, face: t.face, best: t.best, me: false, seed: -1 });
+  rows.sort((a, b) => b.best - a.best);   // 稳定排序：同关机器人在前、真人保持服务器的先后
+  if (has && rank <= LV_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, best: myBest, me: true, seed: -1 });
+  return { top: rows.slice(0, LV_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total: realOthers + bl.length + (has ? 1 : 0) };
 }

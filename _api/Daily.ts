@@ -89,7 +89,9 @@ export function botsFor(day: number, steps: number, realTotal: number, ms: numbe
   const all = ms === null ? bots(day, steps) : visibleBots(day, steps, ms);
   return all.slice(0, Math.max(0, Math.min(all.length, DAILY_BOTS - realTotal)));
 }
-/** 合并榜：服务器真人（前 5 + 我的真名次）+ 机器人 + 我。srv = null（离线 / 还没拉到）= 只有机器人，和 v5 一样 */
+/** 榜上列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
+export const BOARD_N = 100;
+/** 合并榜：服务器真人（前 100 + 我的真名次）+ 机器人 + 我。srv = null（离线 / 还没拉到）= 只有机器人，和 v5 一样 */
 export function mergeBoard(day: number, steps: number, myBest: number, me: { name: string; face: number }, srv: SrvBoard | null, ms: number | null): { top: MRow[]; rank: number; total: number; real: number } {
   const srvHasMe = !!(srv && srv.me);
   const realOthers = srv ? srv.total - (srvHasMe ? 1 : 0) : 0;
@@ -104,7 +106,7 @@ export function mergeBoard(day: number, steps: number, myBest: number, me: { nam
   const rows: R[] = bl.map(b => ({ name: b.name, face: b.face, secs: b.secs, me: false }));
   if (srv) for (const r of srv.top) if (!r.you) rows.push({ name: r.name, face: r.face, secs: r.secs, me: false });
   rows.sort((a, b) => a.secs - b.secs);
-  if (myBest && rank <= 5) rows.splice(rank - 1, 0, { name: me.name, face: me.face, secs: myBest, me: true });   // 我按算出的名次插进去（打平时和服务器先后一致，前 5 名次号不重复）
-  const top: MRow[] = rows.slice(0, 5).map((r, i) => ({ ...r, rank: i + 1 }));
+  if (myBest && rank <= BOARD_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, secs: myBest, me: true });   // 我按算出的名次插进去（打平时和服务器先后一致，前 5 名次号不重复）
+  const top: MRow[] = rows.slice(0, BOARD_N).map((r, i) => ({ ...r, rank: i + 1 }));
   return { top, rank, total, real: realOthers + (myBest ? 1 : 0) };
 }
