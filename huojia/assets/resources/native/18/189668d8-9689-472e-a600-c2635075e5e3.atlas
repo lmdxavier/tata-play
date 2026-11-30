@@ -1,0 +1,76 @@
+
+frame_0167.png
+size: 275,91
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+fengmi
+  rotate: false
+  xy: 0, 4
+  size: 114, 87
+  orig: 114, 87
+  offset: 0, 0
+  index: -1
+fengmi_a
+  rotate: false
+  xy: 161, 20
+  size: 14, 14
+  orig: 14, 14
+  offset: 0, 0
+  index: -1
+fengmi_b
+  rotate: true
+  xy: 161, 1
+  size: 17, 11
+  orig: 17, 11
+  offset: 0, 0
+  index: -1
+guanzi
+  rotate: false
+  xy: 179, 41
+  size: 54, 50
+  orig: 54, 50
+  offset: 0, 0
+  index: -1
+mianbaoji
+  rotate: false
+  xy: 116, 36
+  size: 61, 55
+  orig: 61, 55
+  offset: 0, 0
+  index: -1
+mianmao_a
+  rotate: true
+  xy: 179, 1
+  size: 38, 41
+  orig: 38, 41
+  offset: 0, 0
+  index: -1
+mianmao_b
+  rotate: true
+  xy: 222, 2
+  size: 37, 39
+  orig: 37, 39
+  offset: 0, 0
+  index: -1
+niujiaobao
+  rotate: true
+  xy: 235, 41
+  size: 50, 39
+  orig: 50, 39
+  offset: 0, 0
+  index: -1
+xin
+  rotate: false
+  xy: 263, 27
+  size: 12, 12
+  orig: 12, 12
+  offset: 0, 0
+  index: -1
+zhishi
+  rotate: false
+  xy: 116, 0
+  size: 43, 34
+  orig: 43, 34
+  offset: 0, 0
+  index: -1

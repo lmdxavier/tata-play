@@ -1,0 +1,111 @@
+
+frame_0171.png
+size: 122,383
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+hu_bozi
+  rotate: true
+  xy: 0, 147
+  size: 54, 79
+  orig: 54, 79
+  offset: 0, 0
+  index: -1
+hu_houtui
+  rotate: true
+  xy: 70, 57
+  size: 21, 51
+  orig: 21, 51
+  offset: 0, 0
+  index: -1
+hu_kuang
+  rotate: false
+  xy: 0, 264
+  size: 119, 119
+  orig: 119, 119
+  offset: 0, 0
+  index: -1
+hu_qiantui
+  rotate: true
+  xy: 0, 19
+  size: 22, 55
+  orig: 22, 55
+  offset: 0, 0
+  index: -1
+hu_tou
+  rotate: true
+  xy: 74, 80
+  size: 43, 44
+  orig: 43, 44
+  offset: 0, 0
+  index: -1
+hu_weiba_a
+  rotate: false
+  xy: 0, 203
+  size: 80, 59
+  orig: 80, 59
+  offset: 0, 0
+  index: -1
+hu_weiba_b
+  rotate: true
+  xy: 82, 190
+  size: 72, 37
+  orig: 72, 37
+  offset: 0, 0
+  index: -1
+hu_weiba_c
+  rotate: true
+  xy: 0, 65
+  size: 51, 68
+  orig: 51, 68
+  offset: 0, 0
+  index: -1
+hu_weiba_d
+  rotate: true
+  xy: 0, 118
+  size: 27, 72
+  orig: 27, 72
+  offset: 0, 0
+  index: -1
+hu_weiba_e
+  rotate: true
+  xy: 65, 0
+  size: 55, 57
+  orig: 55, 57
+  offset: 0, 0
+  index: -1
+hu_xing_a
+  rotate: false
+  xy: 81, 125
+  size: 28, 28
+  orig: 28, 28
+  offset: 0, 0
+  index: -1
+hu_xing_b
+  rotate: true
+  xy: 81, 155
+  size: 33, 34
+  orig: 33, 34
+  offset: 0, 0
+  index: -1
+hu_youerduo
+  rotate: true
+  xy: 0, 1
+  size: 16, 25
+  orig: 16, 25
+  offset: 0, 0
+  index: -1
+hu_zhuangshi
+  rotate: true
+  xy: 0, 43
+  size: 20, 63
+  orig: 20, 63
+  offset: 0, 0
+  index: -1
+hu_zuoerduo
+  rotate: false
+  xy: 27, 0
+  size: 20, 17
+  orig: 20, 17
+  offset: 0, 0
+  index: -1

@@ -1,0 +1,83 @@
+
+frame_0140.png
+size: 304,148
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+denss_dangao_a
+  rotate: true
+  xy: 255, 86
+  size: 62, 44
+  orig: 62, 44
+  offset: 0, 0
+  index: -1
+denss_dangao_b
+  rotate: false
+  xy: 258, 37
+  size: 46, 47
+  orig: 46, 47
+  offset: 0, 0
+  index: -1
+denss_hua_a
+  rotate: false
+  xy: 88, 6
+  size: 21, 23
+  orig: 21, 23
+  offset: 0, 0
+  index: -1
+denss_hua_b
+  rotate: false
+  xy: 210, 4
+  size: 46, 51
+  orig: 46, 51
+  offset: 0, 0
+  index: -1
+denss_jiu_b
+  rotate: false
+  xy: 118, 5
+  size: 90, 38
+  orig: 90, 38
+  offset: 0, 0
+  index: -1
+denss_jiubei_a
+  rotate: true
+  xy: 43, 5
+  size: 24, 43
+  orig: 24, 43
+  offset: 0, 0
+  index: -1
+lkls_jiu_a
+  rotate: false
+  xy: 188, 57
+  size: 65, 91
+  orig: 65, 91
+  offset: 0, 0
+  index: -1
+lkls_jiubei_b
+  rotate: true
+  xy: 0, 0
+  size: 29, 41
+  orig: 29, 41
+  offset: 0, 0
+  index: -1
+xing
+  rotate: false
+  xy: 258, 2
+  size: 33, 33
+  orig: 33, 33
+  offset: 0, 0
+  index: -1
+yhzzz_kuang
+  rotate: false
+  xy: 0, 31
+  size: 116, 117
+  orig: 116, 117
+  offset: 0, 0
+  index: -1
+yhzzz_wangguan
+  rotate: true
+  xy: 118, 45
+  size: 103, 68
+  orig: 103, 68
+  offset: 0, 0
+  index: -1
