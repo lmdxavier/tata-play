@@ -83,23 +83,31 @@ export function targets(me: number, r: () => number) {
 }
 export const RANGES: [number, number][] = [[-260, -60], [-60, 60], [60, 260]];
 
-export interface Offer { key: string; id: string; name: string; face: number; rating: number; power: number; n: number; secs: number; win: number; lose: number; bot: boolean; state: '' | 'go' | 'win' | 'lose'; at: number; delta?: number }
+export interface Offer { key: string; id: string; name: string; face: number; av?: string; fr?: string; rating: number; power: number; n: number; secs: number; win: number; lose: number; bot: boolean; state: '' | 'go' | 'win' | 'lose'; at: number; delta?: number }
 export interface League { rating: number; best: number; power: number; parts: PowerParts; streak: number; today: number; refreshLeft: number; offers: Offer[];
-  board: { top: { name: string; face: number; power: number; you?: boolean; tier?: number }[]; total: number; ahead: number; me: number };
+  board: { top: { name: string; face: number; power: number; you?: boolean; tier?: number }[]; total: number; ahead: number; me: number; youIn?: boolean; mg?: MgPower };
   defense: { n: number; delta: number } | null; settle: { week: number; rank: number; total: number; coins: number; tier: number } | null; tier: number; day: number }
 /** 战力榜列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
 export const POWER_N = 100;
-/** 合并战力榜：服务器真人前 100 + 我（ahead = 战力比我高的真人数）+ 机器人；和周结算同一算法 */
+/** 服务器合并好的榜（机器人 = 服务器上固定的一批玩家，docs\多人与排行.md【定】12-01 21:50；合并在服务器 server/Bots.ts merge*Srv）：
+ *  top = 除我以外前 100（真人 + 机器人，已排好）；others = 除我以外的总人数；ahead = 排在我前面的人数（按服务器认的我的成绩算） */
+export interface MgPower { top: { name: string; face: number; power: number; tier?: number; av?: string; fr?: string }[]; others: number; ahead: number }
+export interface MgLevel { top: { name: string; face: number; best: number; av?: string; fr?: string }[]; others: number; ahead: number }
+/** 战力榜：联网 = 只显示服务器合并好的（客户端不再生成机器人、不混排）；拉不到服务器（离线 / 老服务器没有 mg）= 只有本地机器人 + 我（降级，和以前离线一样） */
 export function mergePower(week: number, myPower: number, me: { name: string; face: number }, srv: League['board'] | null, ms: number | null) {
-  const realOthers = srv ? Math.max(0, srv.total - 1) : 0;
-  const bl = powerBots(week, realOthers, ms);
-  const rank = 1 + (srv ? srv.ahead : 0) + bl.filter(b => b.power > myPower).length;
   type R = { name: string; face: number; power: number; me: boolean; seed: number; tier?: number };
-  const rows: R[] = bl.map(b => ({ name: '', face: 0, power: b.power, me: false, seed: b.seed }));
-  if (srv) for (const t of srv.top) if (!t.you) rows.push({ name: t.name, face: t.face, power: t.power, me: false, seed: -1, tier: t.tier });
-  rows.sort((a, b) => b.power - a.power);
+  const mg = srv && srv.mg; let rows: R[], rank: number, total: number;
+  if (mg) {
+    rows = mg.top.map(t => ({ name: t.name, face: t.face, power: t.power, me: false, seed: -1, tier: t.tier }));
+    rank = 1 + (srv!.me === myPower ? mg.ahead : rows.filter(r => r.power > myPower).length);   // 我的战力和服务器算的不一样（锁着传 -1 等）：只能数前 100
+    total = mg.others + 1;
+  } else {
+    const bl = powerBots(week, 0, ms);
+    rows = bl.map(b => ({ name: '', face: 0, power: b.power, me: false, seed: b.seed }));
+    rank = 1 + bl.filter(b => b.power > myPower).length; total = bl.length + 1;
+  }
   if (rank <= POWER_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, power: myPower, me: true, seed: -1 });
-  return { top: rows.slice(0, POWER_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total: realOthers + bl.length + 1 };
+  return { top: rows.slice(0, POWER_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total };
 }
 
 // ---- 关卡进度榜（v22 补，用户 2026-11-29 03:22：排行榜默认就是推图的关卡进度榜）----
@@ -112,7 +120,7 @@ export interface LBot { seed: number; best: number }
 /** 第 i 个机器人在 day 那天的最高关：起点（大多数 4–60 关，少数高手 150–260 关）+ 增长（先快后慢，约 1/4 已经不玩了，停在起点） */
 export function lvBotBest(i: number, day: number) {
   const r = prng(hash2(i, 55001));
-  const start = i < 8 ? 150 + Math.round(110 * r()) : 4 + Math.round(110 * Math.pow(r(), 2));
+  const start = 4 + Math.round(256 * Math.pow(r(), 3));   // 12-01 去掉前 8 名特例（断层 69 / 57），整体一个分布
   const quit = r() < 0.25, rate = quit ? 0 : 0.4 + 2.6 * Math.pow(r(), 1.5);   // 每天几关（刚开始的速度）
   const d = Math.max(0, day - LV_EPOCH);
   return Math.max(1, Math.min(LV_CAP, Math.floor(start + rate * 40 * Math.log(1 + d / 40))));
@@ -125,16 +133,44 @@ export function levelBots(day: number, realOthers: number): LBot[] {
   return out.slice(0, Math.max(0, LV_BOTS - realOthers));
 }
 /** 服务器 /api/hj/pvp/lvboard：真人前 100（同关先到达在前）+ 真人总数 + 除我以外的真人数 + 排在我前面的真人数 + 服务器认的我的最高关 */
-export interface LvBoard { top: { name: string; face: number; best: number; you?: boolean }[]; total: number; others: number; ahead: number; me: number }
-/** 合并关卡榜：真人前 100 + 机器人 + 我（myBest = 本机最高关；0 = 还没过关，不上榜）。同关：机器人算先到（排我前面），真人按服务器的先后 */
+export interface LvBoard { top: { name: string; face: number; best: number; you?: boolean }[]; total: number; others: number; ahead: number; me: number; myB?: number; mg?: MgLevel }
+/** 关卡榜（myBest = 本机最高关；0 = 还没过关，不上榜）：联网 = 服务器合并好的（同关先到在前）；拉不到 = 本地机器人 + 我（同关机器人算先到） */
 export function mergeLevel(day: number, myBest: number, me: { name: string; face: number }, srv: LvBoard | null) {
-  const realOthers = srv ? Math.max(0, srv.others) : 0;
-  const bl = levelBots(day, realOthers), has = myBest > 0;
-  const rank = has ? 1 + (srv ? srv.ahead : 0) + bl.filter(b => b.best >= myBest).length : 0;
   type R = { name: string; face: number; best: number; me: boolean; seed: number };
-  const rows: R[] = bl.map(b => ({ name: '', face: 0, best: b.best, me: false, seed: b.seed }));
-  if (srv) for (const t of srv.top) if (!t.you) rows.push({ name: t.name, face: t.face, best: t.best, me: false, seed: -1 });
-  rows.sort((a, b) => b.best - a.best);   // 稳定排序：同关机器人在前、真人保持服务器的先后
+  const mg = srv && srv.mg, has = myBest > 0; let rows: R[], rank: number, total: number;
+  if (mg) {
+    rows = mg.top.map(t => ({ name: t.name, face: t.face, best: t.best, me: false, seed: -1 }));
+    rank = !has ? 0 : 1 + (srv!.myB === myBest ? mg.ahead : rows.filter(r => r.best >= myBest).length);   // 拉榜之后又过了关：只能数前 100（下次拉榜就准了）
+    total = mg.others + (has ? 1 : 0);
+  } else {
+    const bl = levelBots(day, 0);
+    rows = bl.map(b => ({ name: '', face: 0, best: b.best, me: false, seed: b.seed }));
+    rank = has ? 1 + bl.filter(b => b.best >= myBest).length : 0; total = bl.length + (has ? 1 : 0);
+  }
   if (has && rank <= LV_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, best: myBest, me: true, seed: -1 });
-  return { top: rows.slice(0, LV_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total: realOthers + bl.length + (has ? 1 : 0) };
+  return { top: rows.slice(0, LV_N).map((r, i) => ({ ...r, rank: i + 1 })), rank, total };
+}
+// ---- 主页排行入口的名次显示：动态选（docs\多人与排行.md【定·机制】16:33 + 【定】16:40 阈值）----
+// 候选（按顺序）：rank = #r（r ≤ 100）；top = 前 X%（X = ⌈r/N·100⌉ ≤ 10）；beat = 超过 X%（X = ⌊(N−r)/N·100⌋ ≥ 50）；beatN = 超过 K 人（K = N−r，总能用）。
+// 选法：上次那种这次还能用、且显示的数变了 → 继续用它；否则按顺序取第一个「能用且数变了」的；都没变 → 上次那种（能用的话），再不然第一个能用的。
+export type RankKind = 'rank' | 'top' | 'beat' | 'beatN';
+export const RANK_KINDS: RankKind[] = ['rank', 'top', 'beat', 'beatN'];
+/** 某种显示在 (N, r) 下的数；不能用返回 -1 */
+export function rankVal(kind: RankKind, N: number, r: number): number {
+  if (N <= 0 || r <= 0 || r > N) return -1;
+  if (kind === 'rank') return r <= 100 ? r : -1;
+  if (kind === 'top') { const x = Math.max(1, Math.ceil(r / N * 100)); return x <= 10 ? x : -1; }
+  if (kind === 'beat') { const x = Math.floor((N - r) / N * 100); return x >= 50 ? x : -1; }
+  return N - r > 0 ? N - r : -1;   // 质量审查 P1 2.1：超过 0 人（最后一名）不能用，否则写成「Beat 0」
+}
+/** r0 / prev = 上次显示时的名次和种类（没有 = 0 / null）。r ≤ 0（没上榜）返回 null */
+export function rankShow(N: number, r: number, r0: number, prev: RankKind | null): { kind: RankKind; n: number } | null {
+  if (r <= 0 || N <= 0 || r > N) return null;
+  const ok = (k: RankKind) => rankVal(k, N, r) >= 0;
+  const changed = (k: RankKind) => r0 > 0 && rankVal(k, N, r) !== rankVal(k, N, Math.min(r0, N));
+  if (prev && ok(prev) && changed(prev)) return { kind: prev, n: rankVal(prev, N, r) };
+  for (const k of RANK_KINDS) if (ok(k) && changed(k)) return { kind: k, n: rankVal(k, N, r) };
+  const k = prev && ok(prev) ? prev : RANK_KINDS.find(ok);
+  if (!k) return { kind: 'rank', n: r };   // 一种都不能用（排在最后且 > 100 名）：直接写名次 #r
+  return { kind: k, n: rankVal(k, N, r) };
 }

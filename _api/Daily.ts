@@ -1,6 +1,6 @@
 // 每日一图（v5，2026-11-26 用户拍板，见 docs\多人与排行.md）：全服同一张图（种子 = UTC 日期）、比过关用时、不能用道具 / 续时；
 // 每天前 3 次算成绩，看广告 +1 次；按当天最好成绩排名；次日结算金币。纯逻辑，Node 能跑。
-// v6：真榜（Cloudflare，Net.ts）+ 机器人补位：机器人数 = 180 − 真人数（真人多了机器人逐步减少），合并排名见 mergeBoard。
+// v6：真榜（Cloudflare，Net.ts）。12-01 起机器人 = 服务器上固定的一批玩家，合并在服务器做（mergeBoard 只显示）；这里的 bots() 只给离线降级用。
 /** 和 SortSim.rng 同一个算法（mulberry32）；不 import，Node 测试不带扩展名解析不了 */
 function rng(seed: number) {
   let a = seed >>> 0;
@@ -18,16 +18,33 @@ export const capFor = (steps: number) => Math.max(240, Math.ceil(steps * 5 / 30)
 
 export interface Bot { name: string; face: number; secs: number }
 const NA = ['Mia', 'Leo', 'Kai', 'Luna', 'Zoe', 'Max', 'Ava', 'Finn', 'Ivy', 'Noah', 'Ella', 'Sam', 'Nora', 'Jay', 'Lily', 'Owen', 'Ruby', 'Theo', 'Aria', 'Ben',
-  'Yuki', 'Hana', 'Mei', 'Rin', 'Sora', 'Lea', 'Tom', 'Emi', 'Ana', 'Dani', 'Lucas', 'Sofia', 'Omar', 'Lina', 'Ravi', 'Maya', 'Ezra', 'Nina', 'Ali', 'Tara'];
-const NB = ['Fox', 'Cat', 'Bee', 'Star', 'Moon', 'Pop', 'Joy', 'Sky', 'Pixel', 'Berry', 'Cookie', 'Mochi', 'Panda', 'Bunny', 'Sun', 'Leaf'];
+  'Yuki', 'Hana', 'Mei', 'Rin', 'Sora', 'Lea', 'Tom', 'Emi', 'Ana', 'Dani', 'Lucas', 'Sofia', 'Omar', 'Lina', 'Ravi', 'Maya', 'Ezra', 'Nina', 'Ali', 'Tara',
+  'Jake', 'Chloe', 'Mateo', 'Grace', 'Elif', 'Pablo', 'Anya', 'Lars', 'Ines', 'Diego', 'Kenji', 'Amara', 'Felix', 'Julia', 'Hugo', 'Zara', 'Ethan', 'Bella', 'Yusuf', 'Clara'];
+// 12-01 用户：机器人要看着像真人（总目标，细节自己定）。原来一半是「Rin_76」同一格式，比头像更露馅 → 照真实平台用户名的几种常见样子混着出：
+//   ① CrazyGames 默认用户名「形容词名词.4 位码」（新玩家多数不改，例 RustyCake.ZU9H） ② 只写名字（大小写随意、偶尔重复字母） ③ 名字 + 年份 / 随意数字
+//   ④ 爱好 / 物件类小写 id（带或不带下划线） ⑤ 名字 + 姓首字母
+const ADJ = ['Rusty', 'Silly', 'Happy', 'Sleepy', 'Lucky', 'Fuzzy', 'Brave', 'Shiny', 'Sneaky', 'Jolly', 'Tiny', 'Witty', 'Cozy', 'Swift', 'Gentle', 'Bouncy', 'Clever', 'Mighty', 'Quiet', 'Crispy'];
+const NOUN = ['Cake', 'Muffin', 'Otter', 'Pickle', 'Comet', 'Waffle', 'Panda', 'Taco', 'Bean', 'Noodle', 'Badger', 'Pebble', 'Cookie', 'Falcon', 'Donut', 'Mango', 'Turtle', 'Biscuit', 'Rocket', 'Kiwi'];
+const HOB = ['cookie', 'kitty', 'gamer', 'bunny', 'boba', 'pixel', 'mochi', 'dino', 'potato', 'starry', 'sunny', 'froggy', 'panda', 'bubble', 'peach', 'shadow', 'cupcake', 'llama', 'sushi', 'ninja'];
+const HOB2 = ['lover', 'queen', 'king', 'fan', 'girl', 'boy', 'master', 'world', 'time', 'cat', 'pro', 'life'];
+const B32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function genName(r: () => number): string {
+  const pk = <T>(a: T[]) => a[Math.floor(r() * a.length)], k = r(), a = pk(NA);
+  if (k < 0.34) { let c = ''; for (let i = 0; i < 4; i++) c += B32[Math.floor(r() * B32.length)]; return pk(ADJ) + pk(NOUN) + '.' + c; }
+  if (k < 0.56) { const q = r(); const s = q < 0.3 ? a.toLowerCase() : q < 0.42 ? a + a[a.length - 1] + a[a.length - 1] : q < 0.5 ? a.toUpperCase() : a; return s; }
+  if (k < 0.74) { const q = r(), lo = r() < 0.5; const n = q < 0.4 ? '' + (1990 + Math.floor(r() * 24)) : q < 0.7 ? '' + Math.floor(r() * 10) + Math.floor(r() * 10) : '' + (1 + Math.floor(r() * 999)); return (lo ? a.toLowerCase() : a) + (r() < 0.25 ? '_' : '') + n; }
+  if (k < 0.9) { const h = pk(HOB), t = pk(HOB2), q = r(); return q < 0.4 ? h + t : q < 0.7 ? h + '_' + t : h + t + Math.floor(r() * 100); }
+  return a + B32[Math.floor(r() * 24)] + (r() < 0.5 ? '_' : '') + Math.floor(r() * 100);
+}
+/** CrazyGames 用户名规则：6–20 位、只有字母数字 . _（真人默认用平台名，机器人得长得一样）→ 不够 6 位补数字 */
+function cgName(r: () => number): string { let s = genName(r).replace(/[^A-Za-z0-9._]/g, ''); while (s.length < 6) s += Math.floor(r() * 10); return s.slice(0, 20); }
 /** 当天全部机器人（同一天永远一样）：用时按「参考步数 × 1.75 秒」为中位数的对数正态分布，最快约中位数的 6 成 */
 export function bots(day: number, steps: number): Bot[] {
   const r = rng(day * 977 + 3); const med = Math.max(25, steps * 1.75); const out: Bot[] = []; const used = new Set<string>();
   for (let i = 0; i < DAILY_BOTS; i++) {
     let name = '';
     for (let g = 0; g < 20; g++) {
-      const a = NA[Math.floor(r() * NA.length)], b = NB[Math.floor(r() * NB.length)], k = r();
-      name = k < 0.35 ? a + '_' + (10 + Math.floor(r() * 90)) : k < 0.65 ? a + b : k < 0.85 ? b + a : a;
+      name = cgName(r);
       if (!used.has(name)) break;
     }
     used.add(name);
@@ -48,15 +65,14 @@ export function visibleBots(day: number, steps: number, ms: number): Bot[] {
 }
 /** 由 uid 定的默认昵称 / 头像（和机器人同一套名字，混在榜上不突兀） */
 export function nameFor(seed: number) {
-  const r = rng(seed); const a = NA[Math.floor(r() * NA.length)], b = NB[Math.floor(r() * NB.length)], k = r();
-  return { name: k < 0.5 ? a + '_' + (10 + Math.floor(r() * 90)) : a + b, face: Math.floor(r() * 8) };
+  const r = rng(seed); return { name: cgName(r), face: Math.floor(r() * 8) };
 }
 /** 名次：比我快的人数 + 1（同成绩算我在前） */
 export const rankOf = (secs: number, list: Bot[]) => 1 + list.filter(b => b.secs < secs).length;
 /** 次日结算金币 */
 export function rewardOf(rank: number, total: number) { return rank === 1 ? 300 : rank <= 3 ? 200 : rank <= 10 ? 120 : rank <= Math.ceil(total * 0.3) ? 60 : 30; }
 
-export interface DailyRec { day: number; tries: number; ad: boolean; best: number; steps: number; pend: { day: number; best: number; steps: number } | null; carry: number }
+export interface DailyRec { day: number; tries: number; ad: boolean; best: number; steps: number; pend: { day: number; best: number; steps: number } | null; carry: number; look?: number }   // look = 最后一次点开每日挑战是哪天（主页红点）
 /** 本机记录（localStorage）：今天打了几次、看没看广告加次数、最好成绩；换天时把昨天的成绩挂到 pend 等结算 */
 export class DailyStore {
   d: DailyRec = { day: 0, tries: 0, ad: false, best: 0, steps: 0, pend: null, carry: 0 };
@@ -82,31 +98,35 @@ export class DailyStore {
 
 // ---------------- v6：真榜 + 机器人合并 ----------------
 export interface SrvRow { name: string; face: number; secs: number; you?: boolean }
-export interface SrvBoard { day: number; total: number; top: SrvRow[]; me: { rank: number; secs: number } | null; faster?: { secs: number; n: number } }
+export interface SrvBoard { day: number; total: number; top: SrvRow[]; me: { rank: number; secs: number } | null; faster?: { secs: number; n: number }; mg?: MgDaily }
+/** 服务器合并好的每日榜（机器人 = 服务器上固定的一批玩家，docs\多人与排行.md【定】12-01 21:50；server/Bots.ts mergeDailySrv）：
+ *  top = 除我以外前 100；others / ahead = 现在（已上线的机器人）；full = 全天（预计奖励 / 次日结算）；q = ahead 是按哪个用时算的 */
+export interface MgDaily { top: { name: string; face: number; secs: number; av?: string; fr?: string }[]; others: number; q: number; ahead: number; full: { others: number; ahead: number } }
 export interface MRow { name: string; face: number; secs: number; me: boolean; rank: number }
-/** 当天参与排名的机器人：真人越多越少（180 − 真人数）；ms = null 表示全天（次日结算 / 预计奖励用），否则按时间逐渐出现 */
-export function botsFor(day: number, steps: number, realTotal: number, ms: number | null): Bot[] {
-  const all = ms === null ? bots(day, steps) : visibleBots(day, steps, ms);
-  return all.slice(0, Math.max(0, Math.min(all.length, DAILY_BOTS - realTotal)));
-}
 /** 榜上列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
 export const BOARD_N = 100;
-/** 合并榜：服务器真人（前 100 + 我的真名次）+ 机器人 + 我。srv = null（离线 / 还没拉到）= 只有机器人，和 v5 一样 */
-export function mergeBoard(day: number, steps: number, myBest: number, me: { name: string; face: number }, srv: SrvBoard | null, ms: number | null): { top: MRow[]; rank: number; total: number; real: number } {
-  const srvHasMe = !!(srv && srv.me);
-  const realOthers = srv ? srv.total - (srvHasMe ? 1 : 0) : 0;
-  const bl = botsFor(day, steps, realOthers, ms);   // 和 v5 一样：180 个机器人 + 我；每多一个真人少一个机器人
-  let realFaster = 0;
-  if (srv && myBest) realFaster = srv.me && srv.me.secs === myBest ? srv.me.rank - 1
-    : srv.faster && srv.faster.secs === myBest ? srv.faster.n                       // 服务器还没收到我这次：问过「比这个用时快的有几个」
-    : srv.top.filter(r => !r.you && r.secs < myBest).length;                         // 都没有（旧数据）：只能数前 5 里比我快的
-  const rank = myBest ? 1 + realFaster + bl.filter(b => b.secs < myBest).length : 0;
-  const total = realOthers + bl.length + (myBest ? 1 : 0);
+/** 每日榜：联网 = 只显示服务器合并好的（客户端不再生成机器人、不混排）；srv = null 或没有 mg（离线 / 老服务器）= 只有本地机器人 + 我（降级，和 v5 一样）。
+ *  ms = null：全天（预计奖励 / 次日结算），否则 = 现在 */
+export function mergeBoard(day: number, steps: number, myBest: number, me: { name: string; face: number }, srv: SrvBoard | null, ms: number | null): { top: MRow[]; rank: number; total: number } {
   type R = { name: string; face: number; secs: number; me: boolean };
-  const rows: R[] = bl.map(b => ({ name: b.name, face: b.face, secs: b.secs, me: false }));
-  if (srv) for (const r of srv.top) if (!r.you) rows.push({ name: r.name, face: r.face, secs: r.secs, me: false });
-  rows.sort((a, b) => a.secs - b.secs);
-  if (myBest && rank <= BOARD_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, secs: myBest, me: true });   // 我按算出的名次插进去（打平时和服务器先后一致，前 5 名次号不重复）
+  const mg = srv && srv.mg; let rows: R[], rank: number, total: number;
+  if (mg) {
+    rows = mg.top.map(r => ({ name: r.name, face: r.face, secs: r.secs, me: false }));
+    let ahead = 0;
+    if (myBest && mg.q === myBest) ahead = ms === null ? mg.full.ahead : mg.ahead;
+    else if (myBest) {   // 拉榜之后成绩又变了（还没重新拉）：前 100 里数；按旧用时的名次往前挪掉「新旧用时之间」的人
+      const inTop = rows.filter(r => r.secs < myBest).length;
+      ahead = mg.q > myBest ? Math.max(inTop, (ms === null ? mg.full.ahead : mg.ahead) - rows.filter(r => r.secs >= myBest && r.secs < mg.q).length) : inTop;
+    }
+    rank = myBest ? 1 + ahead : 0;
+    total = (ms === null ? mg.full.others : mg.others) + (myBest ? 1 : 0);
+  } else {
+    const bl = ms === null ? bots(day, steps) : visibleBots(day, steps, ms);
+    rows = bl.map(b => ({ name: b.name, face: b.face, secs: b.secs, me: false })); rows.sort((a, b) => a.secs - b.secs);
+    rank = myBest ? 1 + bl.filter(b => b.secs < myBest).length : 0;
+    total = bl.length + (myBest ? 1 : 0);
+  }
+  if (myBest && rank <= BOARD_N) rows.splice(rank - 1, 0, { name: me.name, face: me.face, secs: myBest, me: true });   // 我按算出的名次插进去
   const top: MRow[] = rows.slice(0, BOARD_N).map((r, i) => ({ ...r, rank: i + 1 }));
-  return { top, rank, total, real: realOthers + (myBest ? 1 : 0) };
+  return { top, rank, total };
 }

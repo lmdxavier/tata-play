@@ -6,11 +6,17 @@ import { verify, verifyRun } from './replay.ts';
 import type { DayData } from './replay.ts';
 import TABLE from './daily_table.json';
 import LEVELS from './level_table.json';
-import { nameFor, botsFor } from './Daily.ts';
-import { ELO0, PVP_FREE, PVP_AD, PVP_REFRESH, PVP_UNLOCK, PASSIVE_CAP, prng, hash2, eloDelta, winLose, dayOfMs, weekOf, dailyPts, liveStreak, nextStreak, powerOf, powerParts, tierOf, weekCoins, pullBack, powerBots, eligible, botSecs, targets, RANGES } from './Pvp.ts';
+import { nameFor } from './Daily.ts';
+// 机器人 = 服务器上固定的一批玩家（docs\多人与排行.md【定】12-01 21:50）：存在 HjLeague 自己的 SQLite（hj_bot* 表，2026-12-02 从 D1 改过来），
+// 三个榜合并进响应的 mg 字段（原字段仍只有真人 = 老客户端照旧）。第一批库里没有时服务器自己生成；每天推进 = cron + 请求兜底（HjLeague.botsTick）
+import { mergeDailySrv, mergeLevelSrv, mergePowerSrv } from './Bots.ts';
+import type { Pools } from './Bots.ts';
+import { BotStore } from './BotsDb.ts';
+import POOLS from './bot_pools.json';   // 机器人外观池（tools/gen_bots.mjs --pools 从客户端 BotLook 生成）
+import { ELO0, PVP_FREE, PVP_AD, PVP_REFRESH, PVP_UNLOCK, PASSIVE_CAP, prng, hash2, eloDelta, winLose, dayOfMs, weekOf, dailyPts, liveStreak, nextStreak, powerOf, powerParts, tierOf, weekCoins, pullBack, eligible, botSecs, targets, RANGES } from './Pvp.ts';
 import type { LvData, Offer, League, LvBoard } from './Pvp.ts';
 
-interface Env { HJ_DAILY: DurableObjectNamespace<HjDaily>; HJ_ROOM: DurableObjectNamespace<HjRoom>; HJ_LEAGUE: DurableObjectNamespace<HjLeague> }
+interface Env { HJ_DAILY: DurableObjectNamespace<HjDaily>; HJ_ROOM: DurableObjectNamespace<HjRoom>; HJ_LEAGUE: DurableObjectNamespace<HjLeague>; HJ_BOTS_OFF?: string }   // HJ_BOTS_OFF = '1'（Cloudflare 后台变量）= 关掉机器人，客户端降级本地
 const T = TABLE as unknown as { from: number; to: number; days: Record<string, DayData> };
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '86400' };
@@ -268,7 +274,44 @@ export class HjLeague extends DurableObject<Env> {
     this.sql.exec('CREATE TABLE IF NOT EXISTS st (week INTEGER, uid TEXT, rank INTEGER, total INTEGER, coins INTEGER, tier INTEGER, PRIMARY KEY (week, uid))');
     this.sql.exec('CREATE TABLE IF NOT EXISTS ipu (ip TEXT, day INTEGER, uid TEXT, PRIMARY KEY (ip, day, uid))');
     this.sql.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v INTEGER)');
+    if (env.HJ_BOTS_OFF !== '1') { try { this.bots = new BotStore(this.sql, f => ctx.storage.transactionSync(f), POOLS as unknown as Pools, nameFor); } catch (e) { this.bots = null; } }
   }
+  // ---- 固定机器人（hj_bot* 表）：没有就生成第一批，每天推进一次。cron（scheduled）和每个联赛请求都会叫它；今天算过了只比一个内存数字 ----
+  bots: BotStore | null = null;
+  private botDone = -1; private botRun: Promise<string> | null = null; private botFailAt = 0;
+  botsTick(): Promise<string> {
+    const b = this.bots; if (!b) return Promise.resolve('off');
+    const today = this.today();
+    if (this.botDone >= today) return Promise.resolve('skip ' + this.botDone);
+    if (this.botRun) return this.botRun;   // 正在跑：等同一个（同一天不会跑两次）
+    if (this.botFailAt && Date.now() - this.botFailAt < 600e3) return Promise.resolve('backoff');   // 出错后 10 分钟内不重试（不拖慢每个请求）
+    this.botRun = (async () => {
+      try {
+        const n = b.seed(today, this.now()); let m = await b.run(today, this.botDeps());
+        if (n) m = 'seed ' + n + ' day' + today + ' / ' + m;
+        this.botDone = b.botDay(); this.botFailAt = 0;
+        if (!m.startsWith('skip')) console.log('hj-bots ' + m);
+        return m;
+      } catch (e) { this.botFailAt = Date.now(); console.log('hj-bots fail ' + String(e).slice(0, 200)); return 'fail ' + String(e).slice(0, 200); }
+      finally { this.botRun = null; }
+    })();
+    return this.botRun;
+  }
+  botDeps() {
+    return {
+      realDaily: async (d: number) => { try { return await this.env.HJ_DAILY.get(this.env.HJ_DAILY.idFromName('hj-daily-' + d)).all(); } catch (e) { return null; } },
+      realWeekPowers: (w: number) => this.weekPowers(w), realActive: () => this.activeCount(),
+      steps: (d: number) => T.days[String(d)] ? T.days[String(d)].steps : null,
+    };
+  }
+  /** RPC：某天打了每日挑战的机器人（worker 合并每日榜用）；null = 没有机器人 / 关了 */
+  async botDaily(day: number) { try { await this.botsTick(); return this.bots ? this.bots.dailyBots(day) : null; } catch (e) { return null; } }
+  /** RPC：定时任务入口 */
+  async botsCron() { return this.botsTick(); }
+  /** RPC：核对用统计（/api/hj/bots/stat） */
+  async botStat() { await this.botsTick(); return this.bots ? this.bots.stat(this.now()) : { off: true }; }
+  /** RPC（只给本地 wrangler dev 测试）：手动推进到某天 */
+  async botsRunDay(day: number) { const b = this.bots; if (!b) return 'off'; await this.botsTick(); const m = await b.run(day, this.botDeps()); this.botDone = b.botDay(); return m; }
   now() { const sh = this.kv('shift'); return Date.now() + (sh > 0 ? sh : 0); }
   today() { return dayOfMs(this.now()); }
   kv(k: string, v?: number): number { if (v !== undefined) { this.sql.exec('INSERT OR REPLACE INTO kv VALUES (?, ?)', k, v); return v; } const r = this.sql.exec('SELECT v FROM kv WHERE k = ?', k).toArray()[0] as { v: number } | undefined; return r ? r.v : -1; }
@@ -289,6 +332,7 @@ export class HjLeague extends DurableObject<Env> {
   dsumOf(uid: string, today: number) { return (this.sql.exec('SELECT COALESCE(SUM(pts), 0) AS s FROM dp WHERE uid = ? AND day >= ? AND day < ?', uid, today - 7, today).one() as { s: number }).s; }
   /** 换天 / 换周的维护（懒执行：每个请求先跑一次） */
   async tick() {
+    try { await this.botsTick(); } catch (e) { }   // 先推进机器人（今天的每日成绩 / 周快照要先有，下面结算才读得到）
     const today = this.today();
     let done = this.kv('dayDone'); if (done < 0) done = this.kv('dayDone', today - 1);
     if (done < today - 1) {
@@ -299,13 +343,14 @@ export class HjLeague extends DurableObject<Env> {
       this.sql.exec('DELETE FROM ipu WHERE day < ?', today - 1); this.sql.exec('DELETE FROM def WHERE day < ?', today - 8); this.sql.exec('DELETE FROM dp WHERE day < ?', today - 9);
     }
     const wk = weekOf(today); let wd = this.kv('weekDone'); if (wd < 0) wd = this.kv('weekDone', wk - 1);
-    if (wd < wk - 1) { this.settleWeek(wk - 1, today); this.kv('weekDone', wk - 1); }
+    if (wd < wk - 1 && await this.settleWeek(wk - 1, today)) this.kv('weekDone', wk - 1);   // 拉不到机器人战力：下次再结算，不跳过
   }
   async finalizeDaily(d: number): Promise<boolean> {
     const data = T.days[String(d)]; if (!data) return true;
     let rows: { uid: string; secs: number; at: number }[] = [];
     try { rows = await this.env.HJ_DAILY.get(this.env.HJ_DAILY.idFromName('hj-daily-' + d)).all(); } catch (e) { return false; }
-    const bl = botsFor(d, data.steps, Math.max(0, rows.length - 1), null);
+    let bl: { secs: number }[] = [];
+    try { bl = this.bots ? this.bots.dailySecs(d) : []; } catch (e) { return false; }   // 那天打了每日挑战的固定机器人（全天）
     const total = rows.length + bl.length;
     rows.forEach(r => {
       const faster = rows.filter(o => o.secs < r.secs || (o.secs === r.secs && o.at < r.at)).length;
@@ -314,11 +359,13 @@ export class HjLeague extends DurableObject<Env> {
     });
     return true;
   }
-  settleWeek(w: number, today: number) {
+  async settleWeek(w: number, today: number): Promise<boolean> {
     const ps = (this.sql.exec('SELECT * FROM p WHERE week = ? ORDER BY power DESC', w).toArray() as unknown as PRow[]);
-    const bl = powerBots(w, Math.max(0, ps.length - 1), null); const total = ps.length + bl.length;
+    let bl: number[] = [];
+    try { bl = this.bots ? this.bots.weekPowers(w) : []; } catch (e) { return false; }   // 那周打过对战的固定机器人周末战力
+    const total = ps.length + bl.length;
     ps.forEach(p => {
-      const rank = 1 + ps.filter(o => o.power > p.power).length + bl.filter(b => b.power > p.power).length;
+      const rank = 1 + ps.filter(o => o.power > p.power).length + bl.filter(b => b > p.power).length;
       const tier = tierOf(rank, total);
       this.sql.exec('INSERT OR REPLACE INTO st VALUES (?, ?, ?, ?, ?, ?)', w, p.uid, rank, total, weekCoins(rank, total), tier);
       p.tier = tier;
@@ -328,6 +375,7 @@ export class HjLeague extends DurableObject<Env> {
       p.rating = pullBack(p.rating); this.savePower(p, today);
     }
     this.sql.exec('DELETE FROM st WHERE week < ?', w - 4);
+    return true;
   }
   claimBest(p: PRow, claim: number) { if (Number.isInteger(claim) && claim > p.best) this.setBest(p, Math.min(claim, p.vbest + 20, 100000)); }
   /** 最高关只升不降；升了记到达时间（关卡榜同关先到在前） */
@@ -340,7 +388,7 @@ export class HjLeague extends DurableObject<Env> {
   }
   saveOff(uid: string, o: OffRow) { this.sql.exec('INSERT OR REPLACE INTO off VALUES (?, ?)', uid, JSON.stringify(o)); }
   /** 刷 3 个对手：略低 / 持平 / 略高（按对战分）；先找真人（有我能打的关），没有就机器人 */
-  genOffers(p: PRow, o: OffRow, today: number) {
+  async genOffers(p: PRow, o: OffRow, today: number) {
     const r = prng(hash2(this.now() & 0x7fffffff, p.rating)); const tg = targets(p.rating, r);
     const myB = Math.max(PVP_UNLOCK, p.best);
     const levels = Object.keys(LT.lv).map(Number).filter(n => eligible(n, LT.lv[n], myB));
@@ -361,7 +409,15 @@ export class HjLeague extends DurableObject<Env> {
         off = { key: Math.floor(r() * 2 ** 31).toString(36), id: c.uid, name: nf.name, face: nf.face, rating: c.rating, power: this.powerFor(c, today), n: bestN, secs: bestS, win: wl.win, lose: wl.lose, bot: false, state: '', at: 0 };
         used.add(c.uid); break;
       }
-      if (!off && pickLv.length) {
+      if (!off && pickLv.length) {   // 固定机器人：对战分最接近目标的几个里挑一个；用时按「这个人 × 这一关」固定（同一个人同一关永远同一个成绩）
+        let b: ReturnType<BotStore['pickOpp']> = null; try { if (this.bots) b = this.bots.pickOpp(this.now(), tg[i], used, Math.floor(r() * 2 ** 31)); } catch (e) { }
+        if (b) {
+          const lv2 = pickLv.filter(n => n <= b!.best), n = (lv2.length ? lv2 : pickLv)[Math.floor(r() * (lv2.length || pickLv.length))]; const wl = winLose(p.rating, b.rating);
+          off = { key: Math.floor(r() * 2 ** 31).toString(36), id: 'b' + b.id, name: b.name, face: b.face, av: b.av, fr: b.fr, rating: b.rating, power: b.power, n, secs: botSecs(hash2(b.id, n), LT.lv[n].steps, b.rating), win: wl.win, lose: wl.lose, bot: true, state: '', at: 0 };
+          used.add(off.id);
+        }
+      }
+      if (!off && pickLv.length) {   // 没有机器人（关了 / 读失败）：退回旧的种子机器人
         const seed = Math.floor(r() * 2 ** 31), rating = tg[i], n = pickLv[Math.floor(r() * pickLv.length)];
         const nf = nameFor(seed); const wl = winLose(p.rating, rating); const br = prng(seed);
         const bb = Math.max(PVP_UNLOCK, Math.round(myB + (br() - 0.5) * 6));   // 机器人战力和我接近，高低主要看对战分（卡片按对战分排：略低 / 持平 / 略高）
@@ -404,7 +460,9 @@ export class HjLeague extends DurableObject<Env> {
     const top = (this.sql.exec('SELECT uid, power, tier FROM p WHERE week = ? ORDER BY power DESC LIMIT 100', wk).toArray() as { uid: string; power: number; tier: number }[])
       .map(r => { const nf = nameFor(parseInt(r.uid.slice(0, 8), 16)); return r.uid === p.uid ? { name: nf.name, face: nf.face, power: r.power, tier: r.tier, you: true } : { name: nf.name, face: nf.face, power: r.power, tier: r.tier }; });
     const ahead = (this.sql.exec('SELECT COUNT(*) AS c FROM p WHERE week = ? AND power > ? AND uid != ?', wk, p.power, p.uid).one() as { c: number }).c;
-    return { top, total, ahead, me: p.power };
+    const bd: League['board'] = { top, total, ahead, me: p.power, youIn: p.week === wk };
+    try { const b = this.bots && this.bots.powBots(this.now()); if (b) bd.mg = mergePowerSrv(bd, b); } catch (e) { }   // 本周战力榜合并机器人（me / refresh / submit / forfeit 都走这里）
+    return bd;
   }
   out(p: PRow, o: OffRow, today: number, extra: Record<string, unknown> = {}): League & Record<string, unknown> {
     const wk = weekOf(today);
@@ -427,16 +485,21 @@ export class HjLeague extends DurableObject<Env> {
     const total = cnt('SELECT COUNT(*) AS c FROM p WHERE best > 0');
     const others = cnt('SELECT COUNT(*) AS c FROM p WHERE best > 0 AND uid != ?', uid);
     const ahead = myB > 0 ? cnt('SELECT COUNT(*) AS c FROM p WHERE uid != ? AND (best > ? OR (best = ? AND COALESCE(bestAt, created) < ?))', uid, myB, myB, myAt) : others;
-    const top = (this.sql.exec('SELECT uid, best FROM p WHERE best > 0 ORDER BY best DESC, COALESCE(bestAt, created) ASC, uid LIMIT 100').toArray() as { uid: string; best: number }[])
-      .map(r => { const nf = nameFor(parseInt(r.uid.slice(0, 8), 16)); return r.uid === uid ? { name: nf.name, face: nf.face, best: r.best, you: true } : { name: nf.name, face: nf.face, best: r.best }; });
-    return { top, total, others, ahead, me: p ? p.best : 0 };
+    const top = (this.sql.exec('SELECT uid, best, COALESCE(bestAt, created) AS at FROM p WHERE best > 0 ORDER BY best DESC, COALESCE(bestAt, created) ASC, uid LIMIT 100').toArray() as { uid: string; best: number; at: number }[])
+      .map(r => { const nf = nameFor(parseInt(r.uid.slice(0, 8), 16)); return r.uid === uid ? { name: nf.name, face: nf.face, best: r.best, at: r.at, you: true } : { name: nf.name, face: nf.face, best: r.best, at: r.at }; });
+    const out: LvBoard & { mg?: unknown } = { top, total, others, ahead, me: p ? p.best : 0, myB, myAt };   // myB / myAt / at：服务器合并机器人时算同关先后
+    try { await this.botsTick(); const b = this.bots && this.bots.lvBots(this.now()); if (b) out.mg = mergeLevelSrv(out, b); } catch (e) { }
+    return out;
   }
+  /** 定时任务用：某周真人的战力（排机器人段位）、近两周活跃的真人数（真人多了机器人退场） */
+  weekPowers(w: number): number[] { return (this.sql.exec('SELECT power FROM p WHERE week = ?', w).toArray() as { power: number }[]).map(r => r.power); }
+  activeCount(): number { return (this.sql.exec('SELECT COUNT(*) AS c FROM p WHERE week >= ?', weekOf(this.today()) - 1).one() as { c: number }).c; }
   async me(uid: string, claim: number, ip: string) {
     await this.tick(); const today = this.today();
     const p = this.player(uid, ip, true); if (p === 'ip-limit' || !p) return { error: 'ip-limit' };
     this.claimBest(p, claim); p.week = weekOf(today); this.savePower(p, today);
     const o = this.offRow(uid, today); this.expire(p, o, today);
-    if (!o.offers.length || o.offers.every(f => f.state === 'win' || f.state === 'lose')) this.genOffers(p, o, today);
+    if (!o.offers.length || o.offers.every(f => f.state === 'win' || f.state === 'lose')) await this.genOffers(p, o, today);
     this.saveOff(uid, o); return this.out(p, o, today);
   }
   async rec(uid: string, n: number, secs: number, moves: unknown, claim: number, ip: string) {
@@ -456,12 +519,12 @@ export class HjLeague extends DurableObject<Env> {
     const o = this.offRow(uid, today); if (this.expire(p, o, today)) this.saveOff(uid, o);   // 超时判输已写进分数：提前返回前也要存，否则下次再判一次
     if (o.offers.some(f => f.state === 'go')) return { error: 'busy' };
     if (o.refresh >= PVP_REFRESH) return { error: 'refresh-limit' };
-    o.refresh++; this.genOffers(p, o, today); this.saveOff(uid, o); return this.out(p, o, today);
+    o.refresh++; await this.genOffers(p, o, today); this.saveOff(uid, o); return this.out(p, o, today);
   }
   async start(uid: string, slot: number, key: string) {
     await this.tick(); const today = this.today();
     const p = this.pRow(uid); if (!p) return { error: 'no-player' };
-    const o = this.offRow(uid, today); if (this.expire(p, o, today)) { this.genOffers(p, o, today); this.saveOff(uid, o); }
+    const o = this.offRow(uid, today); if (this.expire(p, o, today)) { await this.genOffers(p, o, today); this.saveOff(uid, o); }
     const f = o.offers[slot]; if (!f || f.state || f.key !== key) return { error: 'slot' };   // 客户端的对手单过期了（多标签页 / 校验失败后换了一批）
     if (o.offers.some(x => x.state === 'go')) return { error: 'busy' };
     if (o.battles >= PVP_MAX_DAY) return { error: 'limit' };
@@ -485,18 +548,24 @@ export class HjLeague extends DurableObject<Env> {
         const wall = (this.now() - f.at) / 1000;
         // 墙钟：用时不能比开打到现在还长；也不能短太多（对战不能暂停：切后台停表想棋 → 拒收。开场横幅 + 网络约 3–5 秒，给 PVP_WALL_SLACK）
         const why = s > wall + 3 ? 'wall' : wall - s > PVP_WALL_SLACK ? 'paused' : verifyRun(LT.lv[f.n], moves, s, f.secs);
-        if (why) { const d = this.resolve(p, o, slot, 0, today); this.genOffers(p, o, today); this.saveOff(uid, o); return this.out(p, o, today, { error: 'verify', why, delta: d }); }
+        if (why) { const d = this.resolve(p, o, slot, 0, today); await this.genOffers(p, o, today); this.saveOff(uid, o); return this.out(p, o, today, { error: 'verify', why, delta: d }); }
         score = s < f.secs ? 1 : 0.5;
       } else score = 0;
     }
     const d = this.resolve(p, o, slot, score, today, !forfeit || timeup);
-    const res = { result: score === 1 ? 'win' : score === 0.5 ? 'draw' : 'lose', delta: d, oldPower, opp: { name: f.name, face: f.face, secs: f.secs, n: f.n } };
-    this.genOffers(p, o, today); this.saveOff(uid, o);
+    const res = { result: score === 1 ? 'win' : score === 0.5 ? 'draw' : 'lose', delta: d, oldPower, opp: { name: f.name, face: f.face, av: f.av, fr: f.fr, secs: f.secs, n: f.n } };
+    await this.genOffers(p, o, today); this.saveOff(uid, o);
     return this.out(p, o, today, res);
   }
 }
 
 const stub = (env: Env, day: number) => env.HJ_DAILY.get(env.HJ_DAILY.idFromName('hj-daily-' + day));
+// ---- 机器人合并（三个榜）：机器人库读不到就不加 mg，客户端照旧用本地生成的机器人（降级）----
+const league = (env: Env) => env.HJ_LEAGUE.get(env.HJ_LEAGUE.idFromName('hj-league'));
+async function withDailyMg<T extends BoardOut>(env: Env, day: number, dob: T, secs: number): Promise<T> {
+  try { const b = await league(env).botDaily(day); if (b) (dob as any).mg = mergeDailySrv(dob, b, Date.now(), secs); } catch (e) { }
+  return dob;
+}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -510,7 +579,7 @@ export default {
         if (!Number.isInteger(day) || day < dayNow() - 7 || day > dayNow()) return json({ error: 'day' }, 400);
         if (uid && !UID.test(uid)) return json({ error: 'uid' }, 400);
         if (!(secs >= 0 && secs < 1e5)) return json({ error: 'secs' }, 400);
-        return json(await stub(env, day).board(day, uid, secs), 200, { 'cache-control': 'no-store' });
+        return json(await withDailyMg(env, day, await stub(env, day).board(day, uid, secs), secs), 200, { 'cache-control': 'no-store' });
       }
       if (url.pathname === '/api/hj/daily/submit' && req.method === 'POST') {
         const len = +(req.headers.get('content-length') || 0); if (len > 65536) return json({ error: 'size' }, 413);
@@ -524,20 +593,21 @@ export default {
         const nf = nameFor(parseInt(b.uid.slice(0, 8), 16));
         const secs = Math.round(b.secs * 10) / 10;
         const r = await stub(env, b.day).submit(b.day, b.uid, nf.name, nf.face, secs, req.headers.get('CF-Connecting-IP') || '');
-        return 'error' in r ? json(r, 429) : json(r);
+        return 'error' in r ? json(r, 429) : json(await withDailyMg(env, b.day, r, 0));
       }
       // ---- 异步对战 + 战力（v9）----
       if (url.pathname.startsWith('/api/hj/pvp/')) {
         const L = env.HJ_LEAGUE.get(env.HJ_LEAGUE.idFromName('hj-league')); const ip = req.headers.get('CF-Connecting-IP') || '';
         const act = url.pathname.slice('/api/hj/pvp/'.length);
-        const send = (r: any) => r && r.error ? json(r, r.error === 'ip-limit' ? 429 : r.error === 'verify' ? 422 : 400) : json(r, 200, { 'cache-control': 'no-store' });
+        const send0 = (r: any) => r && r.error ? json(r, r.error === 'ip-limit' ? 429 : r.error === 'verify' ? 422 : 400) : json(r, 200, { 'cache-control': 'no-store' });
+        const send = async (r: any) => send0(r);   // 战力榜合并机器人在 HjLeague.boardOf 里做（me / refresh / submit / forfeit）
         if (act === 'me' && req.method === 'GET') {
           const uid = url.searchParams.get('uid') || ''; if (!UID.test(uid)) return json({ error: 'uid' }, 400);
           return send(await L.me(uid, +(url.searchParams.get('best') || 0) | 0, ip));
         }
         if (act === 'lvboard' && req.method === 'GET') {   // v22 关卡进度榜：uid 可空（只看榜）
           const uid = url.searchParams.get('uid') || ''; if (uid && !UID.test(uid)) return json({ error: 'uid' }, 400);
-          return send(await L.lvboard(uid, +(url.searchParams.get('best') || 0) | 0));
+          return send0(await L.lvboard(uid, +(url.searchParams.get('best') || 0) | 0));   // mg（合并机器人）在 HjLeague.lvboard 里加
         }
         if (req.method !== 'POST') return json({ error: 'method' }, 405);
         const len = +(req.headers.get('content-length') || 0); if (len > 65536) return json({ error: 'size' }, 413);
@@ -550,6 +620,10 @@ export default {
         if (act === 'forfeit') return send(await L.submit(b.uid, +b.slot | 0, String(b.key || ''), 0, null, true, !!b.timeup));
         if (act === 'testshift' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)) { await L.testShift(+b.ms || 0); return json({ ok: true }); }   // 只在本地 wrangler dev：拨时间测换天 / 换周
         return json({ error: 'not-found' }, 404);
+      }
+      if (url.pathname === '/api/hj/bots/stat' && req.method === 'GET') return json(await league(env).botStat(), 200, { 'cache-control': 'no-store' });   // 核对：机器人数 / 批次 / 第一批生成日和指纹 / 算到哪天
+      if (url.pathname === '/api/hj/bots/run' && req.method === 'POST' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)) {   // 只在本地 wrangler dev：手动跑某天的机器人更新（测试）
+        const b = await req.json() as { day?: number }; return json({ msg: await league(env).botsRunDay(b.day || dayNow()) });
       }
       // ---- 合作好友房（v7）----
       if (url.pathname === '/api/hj/room/new' && req.method === 'POST') {
@@ -581,5 +655,9 @@ export default {
     } catch (e) {
       return json({ error: 'server', msg: String(e).slice(0, 200) }, 500);
     }
+  },
+  /** 定时任务（wrangler.jsonc triggers.crons，每小时一次）：机器人没有就生成、状态推进到今天；今天算过了直接返回。没配上 cron 也行：联赛请求会兜底推进 */
+  async scheduled(_ev: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) {
+    ctx.waitUntil(league(env).botsCron().then(m => { if (!String(m).startsWith('skip')) console.log('hj-bots cron ' + m); }, e => console.log('hj-bots cron fail ' + String(e).slice(0, 200))));
   },
 };
