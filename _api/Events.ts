@@ -15,7 +15,7 @@ export function evInit(sql: Sql) {
   sql.exec('CREATE INDEX IF NOT EXISTS ev_uid ON ev (uid, id)');   // 只建一个索引：每多一个索引每条事件多算一行写入（查看页的统计查询数据量小，全表扫可以）
   sql.exec('CREATE TABLE IF NOT EXISTS evday (day INTEGER PRIMARY KEY, n INTEGER)');
   // 用户 12-05 19:36「localhost、局域网 IP 这些全都不要记，之前已经记过的都删掉」：预览（env=dev）和上线核对用的全 0 uid 一律清掉；每个实例醒来清一次（之后表里已没有，只是一次小扫描）
-  if (!purged) { purged = true; sql.exec("DELETE FROM ev WHERE env = 'dev' OR (uid GLOB '0*' AND replace(uid, '0', '') = '')"); }
+  if (!purged) { purged = true; sql.exec("DELETE FROM ev WHERE env = 'dev' OR (uid GLOB '0*' AND replace(uid, '0', '') = '') OR uid = '72bc5bb974ba5dc461c1'"); }   // 72bc… = 12-05 19:23 我在正式网址带 ?hjtest=1 测引导留下的
 }
 /** 收一批事件：字段不合格的整条丢掉（不让一条坏事件拖垮整批）。返回收下的条数 */
 export function evAdd(sql: Sql, b: EvBatch): number {
