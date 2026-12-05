@@ -9,16 +9,20 @@ const KEEP_DAYS = 120;
 const DAY_CAP = 20000;
 const ok = (s: unknown, re: RegExp, max: number) => typeof s === 'string' && s.length <= max && re.test(s);
 
+let purged = false;
 export function evInit(sql: Sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS ev (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, ct INTEGER, uid TEXT, sid TEXT, env TEXT, ver TEXT, c TEXT, e TEXT, n INTEGER, d TEXT)');
   sql.exec('CREATE INDEX IF NOT EXISTS ev_uid ON ev (uid, id)');   // 只建一个索引：每多一个索引每条事件多算一行写入（查看页的统计查询数据量小，全表扫可以）
   sql.exec('CREATE TABLE IF NOT EXISTS evday (day INTEGER PRIMARY KEY, n INTEGER)');
+  // 用户 12-05 19:36「localhost、局域网 IP 这些全都不要记，之前已经记过的都删掉」：预览（env=dev）和上线核对用的全 0 uid 一律清掉；每个实例醒来清一次（之后表里已没有，只是一次小扫描）
+  if (!purged) { purged = true; sql.exec("DELETE FROM ev WHERE env = 'dev' OR (uid GLOB '0*' AND replace(uid, '0', '') = '')"); }
 }
 /** 收一批事件：字段不合格的整条丢掉（不让一条坏事件拖垮整批）。返回收下的条数 */
 export function evAdd(sql: Sql, b: EvBatch): number {
   evInit(sql);
   if (!ok(b.uid, /^[0-9a-f]{16,32}$/, 32) || !ok(b.sid, /^[0-9a-z]{4,24}$/, 24)) return 0;
   const env = ok(b.env, /^[a-z]{1,12}$/, 12) ? b.env : '?', ver = ok(b.ver, /^[\w.\-]{1,24}$/, 24) ? b.ver : '?';
+  if (env === 'dev') return 0;   // 预览（本机 / 局域网 IP）不收：新客户端已不发，这里挡住旧缓存的客户端
   const now = Date.now(), day = Math.floor(now / 864e5); let n = 0;
   const used = (sql.exec('SELECT n FROM evday WHERE day = ?', day).toArray()[0] as { n: number } | undefined)?.n || 0;
   if (used >= DAY_CAP) return 0;   // 今天收满了（回 ok + n=0，客户端照常清队列，不反复重发）
