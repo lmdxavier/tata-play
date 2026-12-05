@@ -1,6 +1,6 @@
 // tata-play 的 Cloudflare Worker：静态文件照旧由 assets 直接给（不经过这里）；只有 /api/ 开头的请求进来。
 // 货架整理（huojia）：每日一图真榜（v6）+ 合作好友房（v7，HjRoom：WebSocket 转发，Durable Object 休眠 API）+ 实时扔垃圾对战（v24 草稿：HjRoom mode = 'vs'，快速匹配也用 HjRoom 的 hj-vs-match 实例，不加新绑定 / 迁移）。2026-11-26，源码在 游戏开发\项目\huojia\server\，部署时复制到 tata-play 的 _api\。
-// 存储：每天一个 Durable Object（SQLite），免费层可用、不用在后台建数据库。只存 昵称 / 头像号 / 用时，不收行为数据。
+// 存储：每天一个 Durable Object（SQLite），免费层可用、不用在后台建数据库。存 昵称 / 头像号 / 用时；2026-12-05 起另收匿名埋点（Events.ts，docs\埋点与数据.md）。
 import { DurableObject } from 'cloudflare:workers';
 import { verify, verifyRun } from './replay.ts';
 import type { DayData } from './replay.ts';
@@ -12,6 +12,9 @@ import { nameFor } from './Daily.ts';
 import { mergeDailySrv, mergeLevelSrv, mergePowerSrv } from './Bots.ts';
 import type { Pools } from './Bots.ts';
 import { BotStore } from './BotsDb.ts';
+import { evAdd, evQuery } from './Events.ts';   // 埋点（docs\埋点与数据.md）：存在 HjDaily 类的独立实例 'hj-ev'
+import type { EvBatch } from './Events.ts';
+import { EV_VIEW, PRIVACY } from './EvView.ts';
 import POOLS from './bot_pools.json';   // 机器人外观池（tools/gen_bots.mjs --pools 从客户端 BotLook 生成）
 import { ELO0, PVP_FREE, PVP_AD, PVP_REFRESH, PVP_UNLOCK, PASSIVE_CAP, prng, hash2, eloDelta, winLose, dayOfMs, weekOf, dailyPts, liveStreak, nextStreak, powerOf, powerParts, tierOf, weekCoins, pullBack, eligible, botSecs, targets, RANGES } from './Pvp.ts';
 import type { LvData, Offer, League, LvBoard } from './Pvp.ts';
@@ -65,6 +68,9 @@ export class HjDaily extends DurableObject<Env> {
     return out;
   }
   /** v9：当天全部真人成绩（联赛 DO 换天时算每日名次分用） */
+  // 埋点：只在 'hj-ev' 这个实例里用（每日榜实例不会调到）
+  evAdd(b: EvBatch): number { return evAdd(this.sql as any, b); }
+  evQuery(k: string, p: Record<string, string>): unknown { return evQuery(this.sql as any, k, p); }
   all(): { uid: string; secs: number; at: number }[] { return this.sql.exec('SELECT uid, secs, at FROM s').toArray() as unknown as { uid: string; secs: number; at: number }[]; }
 }
 
@@ -115,6 +121,8 @@ export class HjRoom extends DurableObject<Env> {
   // ---------------- 对战 ----------------
   vsCfg() { const st = this.st!; return st.vsCfg || { secs: VS_SECS_BY[st.diff] || 240, drop: VS_DROP }; }
   vsPct(p: VsProg | null) { return p && p.tot > 0 ? 1 - p.rem / p.tot : 0; }
+  /** 时间到比剩余物品数（和客户端 Garbage.ts 机器人局同一规则：剩得少的赢，一样多 = 平；docs\多人与排行.md 12-03 定）。一次进度都没报过 = 当作剩无穷多（两边都没报 = 平） */
+  vsRem(p: VsProg | null) { return p ? p.rem : Infinity; }
   /** 判一局：win = 赢家座位（−1 平） */
   vsEnd(win: number, why: string) {
     const st = this.st!, v = st.vs!; if (st.ended) return;
@@ -128,7 +136,7 @@ export class HjRoom extends DurableObject<Env> {
     const gone = [0, 1].map(s => v.off[s] > 0 && now - v.off[s] >= cfg.drop * 1000);
     if (gone[0] && gone[1]) { this.vsEnd(-1, 'drop'); return false; }
     if (gone[0] || gone[1]) { this.vsEnd(gone[0] ? 1 : 0, 'drop'); return false; }
-    if (now >= v.at + cfg.secs * 1000) { const a = this.vsPct(v.prog[0]), b = this.vsPct(v.prog[1]); this.vsEnd(Math.abs(a - b) < 0.005 ? -1 : a > b ? 0 : 1, 'time'); return false; }
+    if (now >= v.at + cfg.secs * 1000) { const a = this.vsRem(v.prog[0]), b = this.vsRem(v.prog[1]); this.vsEnd(a === b ? -1 : a < b ? 0 : 1, 'time'); return false; }
     return true;
   }
   vsResume(seat: number) {
@@ -561,6 +569,7 @@ export class HjLeague extends DurableObject<Env> {
 
 const stub = (env: Env, day: number) => env.HJ_DAILY.get(env.HJ_DAILY.idFromName('hj-daily-' + day));
 // ---- 机器人合并（三个榜）：机器人库读不到就不加 mg，客户端照旧用本地生成的机器人（降级）----
+const evStub = (env: Env) => env.HJ_DAILY.get(env.HJ_DAILY.idFromName('hj-ev'));   // 埋点存储（独立实例，和每日榜互不影响）
 const league = (env: Env) => env.HJ_LEAGUE.get(env.HJ_LEAGUE.idFromName('hj-league'));
 async function withDailyMg<T extends BoardOut>(env: Env, day: number, dob: T, secs: number): Promise<T> {
   try { const b = await league(env).botDaily(day); if (b) (dob as any).mg = mergeDailySrv(dob, b, Date.now(), secs); } catch (e) { }
@@ -621,6 +630,14 @@ export default {
         if (act === 'testshift' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)) { await L.testShift(+b.ms || 0); return json({ ok: true }); }   // 只在本地 wrangler dev：拨时间测换天 / 换周
         return json({ error: 'not-found' }, 404);
       }
+      if (url.pathname === '/api/hj/ev' && req.method === 'POST') {   // 埋点上报：一批最多 100 条、32KB
+        const txt = await req.text(); if (txt.length > 32768) return json({ error: 'too-big' }, 413);
+        let b: EvBatch; try { b = JSON.parse(txt); } catch (e) { return json({ error: 'bad-json' }, 400); }
+        return json({ ok: true, n: await evStub(env).evAdd(b) });
+      }
+      if (url.pathname === '/api/hj/ev/q' && req.method === 'GET') return json(await evStub(env).evQuery(url.searchParams.get('k') || 'summary', Object.fromEntries(url.searchParams)), 200, { 'cache-control': 'no-store' });
+      if (url.pathname === '/api/hj/privacy' && req.method === 'GET') return new Response(PRIVACY, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'max-age=3600' } });
+      if (url.pathname === '/api/hj/ev/view' && req.method === 'GET') return new Response(EV_VIEW, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       if (url.pathname === '/api/hj/bots/stat' && req.method === 'GET') return json(await league(env).botStat(), 200, { 'cache-control': 'no-store' });   // 核对：机器人数 / 批次 / 第一批生成日和指纹 / 算到哪天
       if (url.pathname === '/api/hj/bots/run' && req.method === 'POST' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)) {   // 只在本地 wrangler dev：手动跑某天的机器人更新（测试）
         const b = await req.json() as { day?: number }; return json({ msg: await league(env).botsRunDay(b.day || dayNow()) });

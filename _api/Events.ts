@@ -1,0 +1,72 @@
+// 埋点事件存储与查询（docs\埋点与数据.md）。存在 HjDaily 类的一个独立实例 'hj-ev' 里（和每日榜同一个类、不同存储；不用新绑定 / 迁移）。
+// 只存匿名行为：随机 uid（客户端生成）、会话 id、事件类别 / 名字 / 关号 / 字段。不存 IP、不存昵称。
+type Sql = { exec: (q: string, ...a: unknown[]) => { toArray(): unknown[]; one(): unknown } };
+export interface EvIn { c: string; e: string; n?: number; d?: Record<string, unknown>; t: number }
+export interface EvBatch { uid: string; sid: string; env: string; ver: string; evs: EvIn[] }
+const KEEP_DAYS = 120;
+// Cloudflare 免费层：整个账号 SQLite 每天写 10 万行（https://developers.cloudflare.com/durable-objects/platform/pricing ，和排行榜 / 对战共用，超了所有写入都失败）。
+// 每条事件 = 1 行 + 1 个索引 ≈ 2 行写入；每天最多收 DAY_CAP 条（≈ 4 万行），超了当天不再收，保证排行榜不被埋点挤掉。上 CrazyGames 人多了改抽样或切 GameAnalytics。
+const DAY_CAP = 20000;
+const ok = (s: unknown, re: RegExp, max: number) => typeof s === 'string' && s.length <= max && re.test(s);
+
+export function evInit(sql: Sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS ev (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, ct INTEGER, uid TEXT, sid TEXT, env TEXT, ver TEXT, c TEXT, e TEXT, n INTEGER, d TEXT)');
+  sql.exec('CREATE INDEX IF NOT EXISTS ev_uid ON ev (uid, id)');   // 只建一个索引：每多一个索引每条事件多算一行写入（查看页的统计查询数据量小，全表扫可以）
+  sql.exec('CREATE TABLE IF NOT EXISTS evday (day INTEGER PRIMARY KEY, n INTEGER)');
+}
+/** 收一批事件：字段不合格的整条丢掉（不让一条坏事件拖垮整批）。返回收下的条数 */
+export function evAdd(sql: Sql, b: EvBatch): number {
+  evInit(sql);
+  if (!ok(b.uid, /^[0-9a-f]{16,32}$/, 32) || !ok(b.sid, /^[0-9a-z]{4,24}$/, 24)) return 0;
+  const env = ok(b.env, /^[a-z]{1,12}$/, 12) ? b.env : '?', ver = ok(b.ver, /^[\w.\-]{1,24}$/, 24) ? b.ver : '?';
+  const now = Date.now(), day = Math.floor(now / 864e5); let n = 0;
+  const used = (sql.exec('SELECT n FROM evday WHERE day = ?', day).toArray()[0] as { n: number } | undefined)?.n || 0;
+  if (used >= DAY_CAP) return 0;   // 今天收满了（回 ok + n=0，客户端照常清队列，不反复重发）
+  for (const v of (Array.isArray(b.evs) ? b.evs : []).slice(0, 100)) {
+    if (!v || !ok(v.c, /^(prog|design|ad|res)$/, 8) || !ok(v.e, /^[a-z0-9_:]{1,40}$/, 40)) continue;
+    const d = v.d && typeof v.d === 'object' ? JSON.stringify(v.d).slice(0, 1000) : '';
+    const lv = Number.isFinite(v.n) ? Math.floor(v.n as number) : null, ct = Number.isFinite(v.t) ? Math.floor(v.t) : now;
+    sql.exec('INSERT INTO ev (at, ct, uid, sid, env, ver, c, e, n, d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', now, ct, b.uid, b.sid, env, ver, v.c, v.e, lv, d); n++;
+  }
+  if (n) sql.exec('INSERT INTO evday VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET n = n + excluded.n', day, n);
+  if (Math.random() < 0.01) sql.exec('DELETE FROM ev WHERE at < ?', now - KEEP_DAYS * 864e5);   // 偶尔清掉太老的
+  return n;
+}
+const rows = (sql: Sql, q: string, ...a: unknown[]) => sql.exec(q, ...a).toArray() as Record<string, unknown>[];
+/** 查看页用的查询。envF = 'all' | 'dev' | 'live'…（dev = 本机 / 局域网预览，test = 正式测试网址，live = 外部平台） */
+export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown {
+  evInit(sql);
+  const envF = p.env && p.env !== 'all' ? p.env : '', W = envF ? ' AND env = ?' : '', A = envF ? [envF] : [];
+  const since = Date.now() - Math.max(1, Math.min(365, +(p.days || 30) || 30)) * 864e5;
+  if (k === 'summary') {
+    const tot = rows(sql, 'SELECT COUNT(*) AS evs, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions FROM ev WHERE at >= ?' + W, since, ...A)[0];
+    const days = rows(sql, "SELECT (at / 86400000) AS day, COUNT(DISTINCT uid) AS players, COUNT(*) AS evs, SUM(e = 'lv_complete') AS wins, SUM(e = 'lv_fail') AS fails FROM ev WHERE at >= ?" + W + ' GROUP BY day ORDER BY day DESC LIMIT 60', since, ...A);
+    const byE = rows(sql, 'SELECT c, e, COUNT(*) AS n FROM ev WHERE at >= ?' + W + ' GROUP BY c, e ORDER BY c, n DESC', since, ...A);
+    const sess = rows(sql, "SELECT AVG(json_extract(d, '$.secs')) AS avgSecs, COUNT(*) AS n FROM ev WHERE e = 'session_end' AND at >= ?" + W, since, ...A)[0];
+    return { tot, days, byE, sess };
+  }
+  if (k === 'players') {
+    return rows(sql, "SELECT uid, MIN(env) AS env, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS evs, COUNT(DISTINCT sid) AS sessions, MAX(CASE WHEN e = 'lv_complete' AND json_extract(d, '$.type') = 'sort' THEN n END) AS best, SUM(e = 'lv_fail') AS fails, SUM(c = 'ad' AND e LIKE '%_done') AS ads FROM ev WHERE at >= ?" + W + ' GROUP BY uid ORDER BY last DESC LIMIT 300', since, ...A);
+  }
+  if (k === 'player') {
+    if (!/^[0-9a-f]{16,32}$/.test(p.uid || '')) return [];
+    const before = +(p.before || 0) || 9e15;
+    return rows(sql, 'SELECT id, at, ct, sid, env, ver, c, e, n, d FROM ev WHERE uid = ? AND id < ? ORDER BY id DESC LIMIT 500', p.uid, before);
+  }
+  if (k === 'levels') {   // 每关：开始 / 过关 / 失败人次、失败率、平均用时、续时 / 道具；流失点 = 玩家最后一次出现时停在的关
+    const type = /^[a-z]{1,8}$/.test(p.type || '') ? p.type : 'sort';
+    const lv = rows(sql, "SELECT n, SUM(e = 'lv_start') AS starts, SUM(e = 'lv_complete') AS wins, SUM(e = 'lv_fail') AS fails, COUNT(DISTINCT uid) AS players, AVG(CASE WHEN e = 'lv_complete' THEN json_extract(d, '$.secs') END) AS winSecs, MAX(json_extract(d, '$.tier')) AS tier FROM ev WHERE c = 'prog' AND json_extract(d, '$.type') = ? AND at >= ?" + W + ' GROUP BY n ORDER BY n LIMIT 1000', type, since, ...A);
+    const cont = rows(sql, "SELECT n, json_extract(d, '$.via') AS via, COUNT(*) AS k FROM ev WHERE e = 'cont' AND json_extract(d, '$.type') = ? AND at >= ?" + W + ' GROUP BY n, via', type, since, ...A);
+    const quit = rows(sql, "SELECT n, COUNT(*) AS k FROM (SELECT uid, n FROM ev e1 WHERE c = 'prog' AND json_extract(d, '$.type') = ? AND at >= ?" + W + " AND id = (SELECT MAX(id) FROM ev e2 WHERE e2.uid = e1.uid AND e2.c = 'prog' AND json_extract(e2.d, '$.type') = ?)) GROUP BY n", type, since, ...A, type);
+    return { lv, cont, quit };
+  }
+  if (k === 'ads') {
+    return rows(sql, "SELECT e, json_extract(d, '$.where') AS wh, COUNT(*) AS k, COUNT(DISTINCT uid) AS players FROM ev WHERE c = 'ad' AND at >= ?" + W + ' GROUP BY e, wh ORDER BY k DESC', since, ...A);
+  }
+  if (k === 'design') {   // 新手步骤漏斗 + 道具使用
+    const tut = rows(sql, "SELECT e, COUNT(DISTINCT uid) AS players FROM ev WHERE c = 'design' AND (e LIKE 'tut_%' OR e LIKE 'first_%') AND at >= ?" + W + ' GROUP BY e ORDER BY players DESC', since, ...A);
+    const boost = rows(sql, "SELECT json_extract(d, '$.id') AS id, COUNT(*) AS k, COUNT(DISTINCT uid) AS players FROM ev WHERE e = 'boost_use' AND at >= ?" + W + ' GROUP BY id ORDER BY k DESC', since, ...A);
+    return { tut, boost };
+  }
+  return { error: 'bad-k' };
+}
