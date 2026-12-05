@@ -40,7 +40,10 @@ const rows = (sql: Sql, q: string, ...a: unknown[]) => sql.exec(q, ...a).toArray
 /** 查看页用的查询。envF = 'all' | 'dev' | 'live'…（dev = 本机 / 局域网预览，test = 正式测试网址，live = 外部平台） */
 export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown {
   evInit(sql);
-  const envF = p.env && p.env !== 'all' ? p.env : '', W = envF ? ' AND env = ?' : '', A = envF ? [envF] : [];
+  const envF = p.env && p.env !== 'all' ? p.env : '';
+  // ex = 要隐藏的 uid（逗号分隔；查看页「隐藏我的记录」用，用户 12-05 20:40）
+  const ex = (p.ex || '').split(',').filter(u => /^[0-9a-f]{16,32}$/.test(u)).slice(0, 20);
+  const W = (envF ? ' AND env = ?' : '') + (ex.length ? ' AND uid NOT IN (' + ex.map(() => '?').join(',') + ')' : ''), A: string[] = [...(envF ? [envF] : []), ...ex];
   const since = Date.now() - Math.max(1, Math.min(365, +(p.days || 30) || 30)) * 864e5;
   if (k === 'summary') {
     const tot = rows(sql, 'SELECT COUNT(*) AS evs, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions FROM ev WHERE at >= ?' + W, since, ...A)[0];

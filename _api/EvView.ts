@@ -14,14 +14,14 @@ a{color:#1f6fb2;cursor:pointer}code{font-size:12px;color:#555;word-break:break-a
 环境 <select id="env"><option value="all">全部</option><option value="dev">dev 预览</option><option value="test">正式网址</option><option value="live">外部平台</option></select>
 最近 <select id="days"><option>1</option><option>7</option><option selected>30</option><option>120</option></select> 天
 <span id="lvT" style="display:none">类型 <select id="type"><option value="sort">整理</option><option value="cook">营业</option><option value="daily">每日</option><option value="pvp">异步对战</option><option value="vs">实时对战</option><option value="coop">合作</option></select></span>
-<button id="re">刷新</button></header><main id="m">加载中…</main><script>
-const $=s=>document.querySelector(s),m=$('#m');let tab='sum',uidSel='';
+<label title="用户自己的手机（docs\\埋点与数据.md）"><input type="checkbox" id="hideMe"> 隐藏我的记录</label><button id="re">刷新</button></header><main id="m">加载中…</main><script>
+const $=s=>document.querySelector(s),m=$('#m');let tab='sum',uidSel='';const ME='c0714e37bb7c99a4cd2b';try{$('#hideMe').checked=localStorage.getItem('hjHideMe')==='1'}catch(e){}
 const NAME={lv_start:'关卡开始',lv_complete:'过关',lv_fail:'失败',cont:'续时',boost_use:'用道具',session_start:'开始游玩',session_end:'结束游玩',first_home:'首次进主页',first_cook:'首个营业关',rw_show:'激励开始',rw_done:'激励看完',rw_fail:'激励没看完',mid_show:'插屏'};
 const TYPE={sort:'整理',cook:'营业',daily:'每日',pvp:'异步对战',vs:'实时对战',coop:'合作'},VIA={ad:'广告',coin:'金币',free:'免费'};
 const nm=e=>NAME[e]||(e.startsWith('tut_')?'新手·'+e.slice(4):e);
 const t=ms=>{const d=new Date(ms);return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')};
 const pct=(a,b)=>b?Math.round(a*100/b)+'%':'-',f1=v=>v==null?'-':(+v).toFixed(1),esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
-async function q(k,x={}){const p=new URLSearchParams({k,env:$('#env').value,days:$('#days').value,...x});const r=await fetch('q?'+p);return r.json()}
+async function q(k,x={}){const p=new URLSearchParams({k,env:$('#env').value,days:$('#days').value,...x});if($('#hideMe').checked)p.set('ex',ME);const r=await fetch('q?'+p);return r.json()}
 function tb(h,rows){return '<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(c=>typeof c==='number'?'<td class="num">'+c+'</td>':'<td>'+c+'</td>').join('')+'</tr>').join('')+'</table>'}
 async function sum(){const j=await q('summary');const T=j.tot||{};
  m.innerHTML='<div class="cards"><div class="card"><i>玩家</i><b>'+(T.players||0)+'</b></div><div class="card"><i>游玩次数</i><b>'+(T.sessions||0)+'</b></div><div class="card"><i>事件</i><b>'+(T.evs||0)+'</b></div><div class="card"><i>平均每次游玩</i><b>'+(j.sess&&j.sess.avgSecs?Math.round(j.sess.avgSecs/60*10)/10+' 分':'-')+'</b></div></div>'
@@ -31,7 +31,7 @@ async function lv(){const j=await q('levels',{type:$('#type').value});const C={}
  m.innerHTML='<p class="muted">失败率 = 失败 ÷ (过关 + 失败)。停在这关 = 玩家最后一条关卡事件在这关（流失点；还在玩的人也会算在他当前那关）。</p>'+tb(['关','档位','人数','开始','过关','失败','失败率','过关平均秒','续时 广告/金币/免费','停在这关'],
  j.lv.map(r=>{const c=C[r.n]||{},fr=r.fails/((r.wins+r.fails)||1);return[r.n??'-',r.tier||'',r.players,r.starts,r.wins,r.fails,'<span class="'+(fr>0.5?'bad':'')+'">'+pct(r.fails,r.wins+r.fails)+'</span>',f1(r.winSecs),(c.ad||0)+' / '+(c.coin||0)+' / '+(c.free||0),Q[r.n]||0]}))}
 async function pl(){if(uidSel)return one(uidSel);const j=await q('players');
- m.innerHTML=tb(['玩家','环境','第一次','最近','游玩次数','最高整理关','失败','看完广告','事件'],j.map(r=>['<a data-u="'+r.uid+'">'+r.uid.slice(0,8)+'</a>',r.env,t(r.first),t(r.last),r.sessions,r.best??'-',r.fails,r.ads,r.evs]));
+ m.innerHTML=tb(['玩家','环境','第一次','最近','游玩次数','最高整理关','失败','看完广告','事件'],j.map(r=>['<a data-u="'+r.uid+'">'+r.uid.slice(0,8)+'</a>'+(r.uid===ME?' <b>（我）</b>':''),r.env,t(r.first),t(r.last),r.sessions,r.best??'-',r.fails,r.ads,r.evs]));
  m.querySelectorAll('a[data-u]').forEach(a=>a.onclick=()=>{uidSel=a.dataset.u;one(uidSel)})}
 async function one(u){const j=await q('player',{uid:u});
  m.innerHTML='<p><a id="back">← 全部玩家</a>　玩家 <code>'+u+'</code>（最近 500 条，新的在上）</p>'+tb(['时间','会话','事件','关','字段'],j.map(r=>{let d={};try{d=JSON.parse(r.d||'{}')}catch(e){}
@@ -41,7 +41,7 @@ async function ad(){const j=await q('ads');m.innerHTML='<p class="muted">位置�
 async function ds(){const j=await q('design');m.innerHTML='<h3>新手流程（到达这一步的玩家数）</h3>'+tb(['步骤','玩家'],j.tut.map(r=>[nm(r.e)+' <code>'+r.e+'</code>',r.players]))+'<h3>道具使用</h3>'+tb(['道具','次数','人数'],j.boost.map(r=>[r.id,r.k,r.players]))}
 const F={sum,lv,pl,ad,ds};async function go(){$('#lvT').style.display=tab==='lv'?'':'none';m.textContent='加载中…';try{await F[tab]()}catch(e){m.textContent='出错：'+e}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));b.classList.add('on');tab=b.dataset.t;go()});
-['#env','#days','#type'].forEach(s=>$(s).onchange=go);$('#re').onclick=go;go();
+['#env','#days','#type'].forEach(s=>$(s).onchange=go);$('#hideMe').onchange=()=>{try{localStorage.setItem('hjHideMe',$('#hideMe').checked?'1':'0')}catch(e){}go()};$('#re').onclick=go;go();
 </script></body></html>`;
 
 // 隐私说明页（/api/hj/privacy）：游戏里隐私小提示和设置里的「隐私说明」链到这里。CrazyGames 要求收 SDK 以外数据时给新玩家说明（docs\埋点与数据.md 第 5 条）。
