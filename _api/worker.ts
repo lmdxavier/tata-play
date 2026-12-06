@@ -85,7 +85,7 @@ const ROOM_IDLE = 6 * 3600e3, MSG_MAX = 32768;
 interface VsAtk { id: number; n: number }
 interface VsProg { rem: number; tot: number; inc: number }
 interface VsSt { at: number; prog: (VsProg | null)[]; cs: (unknown | null)[]; atks: VsAtk[][]; off: number[]; win: number | null; why: string }   // atks[i] = 还没被 i 确认的、扔给 i 的垃圾；off[i] = i 掉线时刻（0 = 在线）
-const VS_SECS_BY = [240, 270, 300], VS_COUNTDOWN = 3, VS_DROP = 30;   // 和客户端 Garbage.ts VS 一致（时长按难度）
+const VS_SECS_BY = [240, 270, 300], VS_COUNTDOWN = 5.15, VS_DROP = 30;   // 和客户端 Garbage.ts VS 一致（时长按难度）
 export class HjRoom extends DurableObject<Env> {
   sql: SqlStorage; st: RoomSt | null = null;
   constructor(ctx: DurableObjectState, env: Env) {
