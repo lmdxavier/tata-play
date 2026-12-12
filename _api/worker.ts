@@ -7,6 +7,7 @@ import type { DayData } from './replay.ts';
 import TABLE from './daily_table.json';
 import LEVELS from './level_table.json';
 import { nameFor } from './Daily.ts';
+import { cgVerify } from './CgAuth.ts';   // CrazyGames 用户 token 验签（房间里显示平台用户名）
 // 机器人 = 服务器上固定的一批玩家（docs\多人与排行.md【定】12-01 21:50）：存在 HjLeague 自己的 SQLite（hj_bot* 表，2026-12-02 从 D1 改过来），
 // 三个榜合并进响应的 mg 字段（原字段仍只有真人 = 老客户端照旧）。第一批库里没有时服务器自己生成；每天推进 = cron + 请求兜底（HjLeague.botsTick）
 import { mergeDailySrv, mergeLevelSrv, mergePowerSrv } from './Bots.ts';
@@ -78,7 +79,7 @@ export class HjDaily extends DurableObject<Env> {
 // 一个房间号一个 Durable Object。只做转发 + 记住每人最近一次的盘面快照 / 还没被确认的送货（断线重连用）；不判对错（合作没有成绩，不防作弊）。
 // 状态存 SQLite（kv 表）：休眠 API 下对象随时可能被回收，内存里的东西会丢。房间 6 小时没人动就清空（alarm）。
 interface Give { id: number; fc: number; fs: number; tc: number; ts: number; kind: number }
-interface RoomSt { created: number; diff: number; host: string; uids: (string | null)[]; left: boolean[]; round: number; seed: number; ended: boolean; snaps: (unknown[] | null)[]; gots: number[][]; cls: number[]; pcls: number[]; gives: Give[][]; time: number; last: number;
+interface RoomSt { cg?: (string | null)[]; created: number; diff: number; host: string; uids: (string | null)[]; left: boolean[]; round: number; seed: number; ended: boolean; snaps: (unknown[] | null)[]; gots: number[][]; cls: number[]; pcls: number[]; gives: Give[][]; time: number; last: number;
   mode?: 'coop' | 'vs'; ver?: string; vsCfg?: { secs: number; drop: number }; vs?: VsSt }
 const ROOM_IDLE = 6 * 3600e3, MSG_MAX = 32768;
 // ---- 实时扔垃圾对战（docs\多人与排行.md「扔垃圾对战 实现方案」）：服务器只转发 + 记进度 / 快照 / 没确认的垃圾 + 判胜负（先清空 / 爆了 / 时间到比进度 / 断线 30 秒 / 退出）----
@@ -186,11 +187,12 @@ export class HjRoom extends DurableObject<Env> {
     const r = this.sql.exec('SELECT v FROM kv WHERE k = ?', 'q').toArray()[0] as { v: string } | undefined; if (!r) return;
     const q = JSON.parse(r.v); q.w = q.w.filter((e: { uid: string }) => e.uid !== uid); this.sql.exec('INSERT OR REPLACE INTO kv VALUES (?, ?)', 'q', JSON.stringify(q));
   }
-  peerInfo(seat: number) { const st = this.st!; const uid = st.uids[seat]; if (!uid) return null; const nf = nameFor(parseInt(uid.slice(0, 8), 16)); return { uid, name: nf.name, face: nf.face, on: this.sockOf(seat).length > 0, left: !!(st.left && st.left[seat]) }; }
+  peerInfo(seat: number) { const st = this.st!; const uid = st.uids[seat]; if (!uid) return null; const nf = nameFor(parseInt(uid.slice(0, 8), 16)); const cn = st.cg && st.cg[seat]; return { uid, name: cn || nf.name, face: nf.face, on: this.sockOf(seat).length > 0, left: !!(st.left && st.left[seat]) }; }
   sockOf(seat: number) { return this.ctx.getWebSockets().filter(w => { const a = w.deserializeAttachment() as { seat: number } | null; return a && a.seat === seat; }); }
   send(seat: number, o: unknown) { const s = JSON.stringify(o); for (const w of this.sockOf(seat)) try { w.send(s); } catch (e) { } }
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url); const uid = url.searchParams.get('uid') || '';
+    const cgu = url.searchParams.get('cg') ? await cgVerify(url.searchParams.get('cg') || '') : null;   // CrazyGames 登录用户：验签后用平台用户名（不收客户端直接发的名字）；先验再读房间状态（验签要等网络）
     const st = this.load();
     const pair = new WebSocketPair(); const [client, server] = Object.values(pair);
     const fail = (why: string) => { server.accept(); server.send(JSON.stringify({ t: 'err', why })); server.close(1000, why); return new Response(null, { status: 101, webSocket: client }); };
@@ -199,6 +201,7 @@ export class HjRoom extends DurableObject<Env> {
     let seat = st.uids.indexOf(uid);
     if (seat < 0) { if (st.uids[1] === null) { st.uids[1] = uid; seat = 1; } else return fail('full'); }
     st.left[seat] = false; if (st.mode === 'vs' && st.vs) st.vs.off[seat] = 0;
+    if (cgu) { if (!st.cg) st.cg = [null, null]; st.cg[seat] = cgu.username; }
     for (const w of this.sockOf(seat)) { try { w.serializeAttachment(null); w.send(JSON.stringify({ t: 'err', why: 'replaced' })); w.close(1000, 'replaced'); } catch (e) { } }   // 同一个人开了新页面：旧的踢掉（发 err 让旧页面别自动重连回来抢）
     this.ctx.acceptWebSocket(server); server.serializeAttachment({ seat, uid });
     this.save();
