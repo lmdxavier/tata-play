@@ -45,20 +45,22 @@ export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown
   const ex = (p.ex || '').split(',').filter(u => /^[0-9a-f]{16,32}$/.test(u)).slice(0, 20);
   const W = (envF ? ' AND env = ?' : '') + (ex.length ? ' AND uid NOT IN (' + ex.map(() => '?').join(',') + ')' : ''), A: string[] = [...(envF ? [envF] : []), ...ex];
   const since = Date.now() - Math.max(1, Math.min(365, +(p.days || 30) || 30)) * 864e5;
+  /* 每次游玩的实际时长：session_end 每切一次后台记一条、secs 是本次累计前台秒数 → 每个会话只取最大的那条（用户 2026-12-15：时长按前台实际时长算，不按首尾时间差，也不能把同一次的几条加起来） */
+  const PS = "(SELECT uid, sid, MAX(json_extract(d, '$.secs')) AS secs FROM ev WHERE e = 'session_end' AND at >= ?" + W + ' GROUP BY uid, sid)';
   if (k === 'summary') {
     const tot = rows(sql, 'SELECT COUNT(*) AS evs, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions FROM ev WHERE at >= ?' + W, since, ...A)[0];
     const days = rows(sql, "SELECT (at / 86400000) AS day, COUNT(DISTINCT uid) AS players, COUNT(*) AS evs, SUM(e = 'lv_complete') AS wins, SUM(e = 'lv_fail') AS fails FROM ev WHERE at >= ?" + W + ' GROUP BY day ORDER BY day DESC LIMIT 60', since, ...A);
     const byE = rows(sql, 'SELECT c, e, COUNT(*) AS n FROM ev WHERE at >= ?' + W + ' GROUP BY c, e ORDER BY c, n DESC', since, ...A);
-    const sess = rows(sql, "SELECT AVG(json_extract(d, '$.secs')) AS avgSecs, COUNT(*) AS n FROM ev WHERE e = 'session_end' AND at >= ?" + W, since, ...A)[0];
+    const sess = rows(sql, 'SELECT AVG(secs) AS avgSecs, COUNT(*) AS n FROM ' + PS, since, ...A)[0];
     return { tot, days, byE, sess };
   }
   if (k === 'players') {
-    return rows(sql, "SELECT uid, MIN(env) AS env, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS evs, COUNT(DISTINCT sid) AS sessions, MAX(CASE WHEN e = 'lv_complete' AND json_extract(d, '$.type') = 'sort' THEN n END) AS best, SUM(e = 'lv_fail') AS fails, SUM(c = 'ad' AND e LIKE '%_done') AS ads FROM ev WHERE at >= ?" + W + ' GROUP BY uid ORDER BY last DESC LIMIT 300', since, ...A);
+    return rows(sql, "SELECT a.*, b.play FROM (SELECT uid, MIN(env) AS env, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS evs, COUNT(DISTINCT sid) AS sessions, MAX(CASE WHEN e = 'lv_complete' AND json_extract(d, '$.type') = 'sort' THEN n END) AS best, SUM(e = 'lv_fail') AS fails, SUM(c = 'ad' AND e LIKE '%_done') AS ads FROM ev WHERE at >= ?" + W + ' GROUP BY uid ORDER BY last DESC LIMIT 300) a LEFT JOIN (SELECT uid, SUM(secs) AS play FROM ' + PS + ' GROUP BY uid) b ON b.uid = a.uid ORDER BY a.last DESC', since, ...A, since, ...A);
   }
   if (k === 'modes') {   // 用户 12-14「几百个玩家逐条看没意义」：模式与时间汇总（查看页默认页）
     const total = (rows(sql, 'SELECT COUNT(DISTINCT uid) AS k FROM ev WHERE at >= ?' + W, since, ...A)[0] || {}).k || 0;
     const modes = rows(sql, "SELECT type, COUNT(*) AS players, SUM(k) AS plays, SUM(k = 1) AS b1, SUM(k BETWEEN 2 AND 5) AS b2, SUM(k >= 6) AS b3, SUM(w) AS wins, SUM(f) AS fails FROM (SELECT uid, json_extract(d, '$.type') AS type, SUM(e = 'lv_start') AS k, SUM(e = 'lv_complete') AS w, SUM(e = 'lv_fail') AS f FROM ev WHERE c = 'prog' AND e IN ('lv_start', 'lv_complete', 'lv_fail') AND at >= ?" + W + ' GROUP BY uid, type) WHERE k > 0 GROUP BY type ORDER BY plays DESC', since, ...A);
-    const sess = rows(sql, "SELECT COUNT(*) AS n, SUM(json_extract(d, '$.secs')) AS secs FROM ev WHERE e = 'session_end' AND at >= ?" + W, since, ...A)[0];
+    const sess = rows(sql, 'SELECT COUNT(*) AS n, SUM(secs) AS secs FROM ' + PS, since, ...A)[0];
     const lvT = rows(sql, "SELECT json_extract(d, '$.type') AS type, SUM(json_extract(d, '$.secs')) AS secs FROM ev WHERE e IN ('lv_complete', 'lv_fail') AND at >= ?" + W + ' GROUP BY type', since, ...A);
     // 装修时长：同一会话里每条 deco_start 配它后面第一条 deco_end（中间又有 deco_start 的不配）；一段最多算 2 小时（防坏数据）
     const deco = rows(sql, "WITH s AS (SELECT id, uid, sid, ct FROM ev WHERE e = 'deco_start' AND at >= ?" + W + "), p AS (SELECT s.uid AS uid, s.ct AS t0, (SELECT x.id FROM ev x WHERE x.uid = s.uid AND x.sid = s.sid AND x.e = 'deco_end' AND x.id > s.id ORDER BY x.id LIMIT 1) AS eid, (SELECT MIN(y.id) FROM ev y WHERE y.uid = s.uid AND y.sid = s.sid AND y.e = 'deco_start' AND y.id > s.id) AS nid FROM s) SELECT COUNT(*) AS n, COUNT(DISTINCT p.uid) AS players, SUM(MIN(e.ct - p.t0, 7200000)) / 1000.0 AS secs FROM p JOIN ev e ON e.id = p.eid WHERE (p.nid IS NULL OR p.nid > p.eid) AND e.ct >= p.t0", since, ...A)[0];
@@ -67,7 +69,7 @@ export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown
   }
   if (k === 'find') {   // 玩家页按 id 搜（前 4 位起）
     const pre = (p.uid || '').toLowerCase(); if (!/^[0-9a-f]{4,32}$/.test(pre)) return [];
-    return rows(sql, "SELECT uid, MIN(env) AS env, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS evs, COUNT(DISTINCT sid) AS sessions FROM ev WHERE uid GLOB ? AND at >= ?" + W + ' GROUP BY uid ORDER BY last DESC LIMIT 20', pre + '*', since, ...A);
+    return rows(sql, "SELECT a.*, b.play FROM (SELECT uid, MIN(env) AS env, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS evs, COUNT(DISTINCT sid) AS sessions FROM ev WHERE uid GLOB ? AND at >= ?" + W + ' GROUP BY uid ORDER BY last DESC LIMIT 20) a LEFT JOIN (SELECT uid, SUM(secs) AS play FROM ' + PS + ' GROUP BY uid) b ON b.uid = a.uid ORDER BY a.last DESC', pre + '*', since, ...A, since, ...A);
   }
   if (k === 'player') {
     if (!/^[0-9a-f]{16,32}$/.test(p.uid || '')) return [];

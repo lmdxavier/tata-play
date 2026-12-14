@@ -33,11 +33,11 @@ async function lv(){const j=await q('levels',{type:$('#type').value});const C={}
 async function pl(){if(uidSel)return one(uidSel);
  m.innerHTML='<p>按玩家 id 查（输入前 4 位以上）：<input id="uq" size="24" style="font:inherit;padding:4px"> <button id="ug">查</button> <button id="um">我的记录</button></p><p class="muted">只在查具体问题时用（比如核对某个玩家说的情况）；整体情况看「模式与时间」和其他汇总页。</p><div id="ur"></div>';
  const run=async()=>{const v=$('#uq').value.trim().toLowerCase();if(!/^[0-9a-f]{4,32}$/.test(v)){$('#ur').innerHTML='<p class="muted">输入 id 的前 4 位以上（0–9、a–f）</p>';return}
-  const j=await q('find',{uid:v});$('#ur').innerHTML=j.length?tb(['玩家','环境','第一次','最近','游玩次数','事件'],j.map(r=>['<a data-u="'+r.uid+'">'+r.uid+'</a>'+(r.uid===ME?' <b>（我）</b>':''),r.env,t(r.first),t(r.last),r.sessions,r.evs])):'<p class="muted">没找到</p>';
+  const j=await q('find',{uid:v});$('#ur').innerHTML=j.length?tb(['玩家','环境','第一次来','最近来','游玩次数','实际游玩（切后台不算）','事件'],j.map(r=>['<a data-u="'+r.uid+'">'+r.uid+'</a>'+(r.uid===ME?' <b>（我）</b>':''),r.env,t(r.first),t(r.last),r.sessions,mn(r.play),r.evs])):'<p class="muted">没找到</p>';
   $('#ur').querySelectorAll('a[data-u]').forEach(a=>a.onclick=()=>{uidSel=a.dataset.u;one(uidSel)})};
  $('#ug').onclick=run;$('#uq').onkeydown=e=>{if(e.key==='Enter')run()};$('#um').onclick=()=>{uidSel=ME;one(ME)}}
-async function one(u){const j=await q('player',{uid:u});
- m.innerHTML='<p><a id="back">← 返回搜索</a>　玩家 <code>'+u+'</code>（最近 500 条，新的在上）</p>'+tb(['时间','会话','事件','关','字段'],j.map(r=>{let d={};try{d=JSON.parse(r.d||'{}')}catch(e){}
+async function one(u){const j=await q('player',{uid:u});const PM={};j.forEach(r=>{if(r.e==='session_end'){let x=0;try{x=+JSON.parse(r.d||'{}').secs||0}catch(e){}PM[r.sid]=Math.max(PM[r.sid]||0,x)}});const pS=Object.values(PM).reduce((a,b)=>a+b,0),pN=Object.keys(PM).length;
+ m.innerHTML='<p><a id="back">← 返回搜索</a>　玩家 <code>'+u+'</code>（最近 500 条，新的在上）　实际游玩 <b>'+mn(pS)+'</b>（'+pN+' 次，切后台不算；每次取最后一条「结束游玩」的累计秒数）</p>'+tb(['时间','会话','事件','关','字段'],j.map(r=>{let d={};try{d=JSON.parse(r.d||'{}')}catch(e){}
  const s=Object.entries(d).map(([k,v])=>k+'='+(k==='type'?TYPE[v]||v:k==='via'?VIA[v]||v:v)).join(' · ');return[t(r.ct),'<code>'+r.sid.slice(0,6)+'</code>',nm(r.e),r.n??'',esc(s)]}));
  $('#back').onclick=()=>{uidSel='';pl()}}
 async function ad(){const j=await q('ads');m.innerHTML='<p class="muted">位置：cont 续时 · boost 补道具 · win_x2 结算×2 · cook_x2 营业×2 · daily 每日再来 · store 商店 · vs 对战次数 · mid 插屏</p>'+tb(['事件','位置','次数','人数'],j.map(r=>[nm(r.e),r.wh||'-',r.k,r.players]))}
