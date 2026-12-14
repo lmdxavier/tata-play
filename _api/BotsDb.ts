@@ -7,13 +7,15 @@
 //   ③ DO 每次请求 CPU 上限 30 秒（Worker 免费层只有 10ms），生成 450 人（Node 实测约 30ms）放在 DO 里做才稳。
 // 规则（照旧）：同一个人同一天结果由 (id, 日期, 昨天状态) 决定（simDay），重跑结果一样；生成同一天 = 同一批（genBatch 确定性）。
 import type { BotProf, BotSt, Pools, Look } from './Bots.ts';
-import { simDay, relook, retireIds, rankAll, effLv, effPw, genBatch, batchSig, BOT_N } from './Bots.ts';
+import { simDay, relook, lookNew, retireIds, rankAll, effLv, effPw, genBatch, batchSig, BOT_N, BOARD_CAP } from './Bots.ts';
 import { weekOf, tierOf, dailyPts, prng } from './Pvp.ts';
 
 /** DO 的 ctx.storage.sql（只用到 exec）；Node 测试用 node:sqlite 包一个同样的接口 */
 export interface Sql { exec(q: string, ...b: unknown[]): { toArray(): any[]; one(): any } }
 export interface BotDeps { realDaily(d: number): Promise<{ secs: number; at: number }[] | null>; realWeekPowers(w: number): number[] | Promise<number[]>; realActive(): number | Promise<number>; steps(d: number): number | null }
 const DAY = 864e5;
+/** 外观池版本：改了 bot_pools.json 的比例、要已有机器人跟着重抽时加一 */
+export const LOOK_V = '2';
 const P_COLS = ['id', 'batch', 'name', 'face', 'av', 'fr', 'habit', 'spt', 'rate', 'born', 'quit', 'rk', 'lookDay'] as const;
 const ST_COLS = ['id', 'day', 'best0', 'at0', 'best1', 't1', 'r0', 'r1', 'wk0', 'wk1', 'pw0', 'pw1', 'streak', 'lastPvp', 'dsum', 'tier'] as const;
 const SCHEMA = [
@@ -48,9 +50,23 @@ export class BotStore {
     this.tx(() => {
       for (const p of profs) this.sql.exec('INSERT INTO hj_bot (' + P_COLS.join(',') + ') VALUES (' + P_COLS.map(() => '?').join(',') + ')', ...P_COLS.map(k => p[k]));
       for (const s of sts) this.putSt(s);
-      this.setMeta('botDay', genDay - 1); this.setMeta('genDay', genDay); this.setMeta('genSig', batchSig(profs)); this.setMeta('genAt', now); this.setMeta('pools', JSON.stringify(this.pools));
+      this.setMeta('botDay', genDay - 1); this.setMeta('genDay', genDay); this.setMeta('genSig', batchSig(profs)); this.setMeta('genAt', now); this.setMeta('pools', JSON.stringify(this.pools)); this.setMeta('lookV', LOOK_V);
     });
     this.C = null; return profs.length;
+  }
+
+  /** 外观池改了比例（12-14 用户：单一类型不超过约 1/4，docs\多人与排行.md「区分度」）→ 已有机器人按新池重抽一次头像。
+   *  框不动（框跟进度走）；抽到默认头像的照默认规则戴 plain 或无框。LOOK_V 和库里 meta lookV 不同才跑，跑完记下，之后不再动。返回改了几人 */
+  relookAll(): number {
+    if (this.meta('lookV') === LOOK_V) return 0;
+    const c = this.load(); if (!c) return 0;
+    const ups = c.profs.map(p => {
+      const st = c.sts.get(p.id); const lk = lookNew(prng(p.id * 7919 + 1214), this.pools, st ? st.best0 : 0);
+      const isDef = this.pools.def.some(([a]) => a === lk.av);
+      return { id: p.id, av: lk.av, fr: isDef ? lk.fr : p.fr };
+    });
+    this.tx(() => { for (const u of ups) this.sql.exec('UPDATE hj_bot SET av = ?, fr = ? WHERE id = ?', u.av, u.fr, u.id); this.setMeta('lookV', LOOK_V); });
+    this.C = null; return ups.length;
   }
 
   // ---- 读（DO 内存缓存；任何写之后清掉）----
@@ -67,21 +83,30 @@ export class BotStore {
     return rows;
   }
   /** 某天打了每日挑战的机器人（含还没到上线时刻的；合并时再按 at 过滤）。null = 还没有机器人 */
-  dailyBots(day: number): (Look & { secs: number; at: number })[] | null {
+  dailyBots(day: number, real?: number): (Look & { secs: number; at: number })[] | null {
     const c = this.load(); if (!c) return null;
-    return this.dailyRows(day).filter(r => c.byId.has(r.id)).map(r => ({ ...this.look(c.byId.get(r.id)!), secs: r.secs, at: r.at }));
+    return this.fill(this.dailyRows(day).filter(r => c.byId.has(r.id)), real).map(r => ({ ...this.look(c.byId.get(r.id)!), secs: r.secs, at: r.at }));
+  }
+  /** 12-14 用户：真人不够 BOARD_CAP（50）时机器人只补到 50，不摆几百个（docs\多人与排行-排行榜.md「前 50」）。
+   *  real = 这个榜上的真人数（含我）；从符合条件的机器人里按固定顺序（rk 小的先）取 50 − real 个——同一天 / 同一周取到的是同一批人，
+   *  榜面、名次、次日 / 周结算都用这同一批（dailySecs / weekPowers 同样过这一步）。real 不传 = 不限（核对用） */
+  private fill<T extends { id: number }>(rows: T[], real?: number): T[] {
+    if (real === undefined) return rows;
+    const c = this.load(); const rk = (id: number) => c?.byId.get(id)?.rk ?? 1e9;
+    return rows.slice().sort((a, b) => rk(a.id) - rk(b.id) || a.id - b.id).slice(0, Math.max(0, BOARD_CAP - real));
   }
   /** 关卡榜：已经开始玩的机器人此刻的最高关 + 到达时刻 */
-  lvBots(now: number): (Look & { best: number; at: number })[] | null {
+  lvBots(now: number, real?: number): (Look & { best: number; at: number })[] | null {
     const c = this.load(); if (!c) return null; const today = Math.floor(now / DAY);
-    return c.profs.filter(p => p.born <= today && c.sts.has(p.id)).map(p => ({ ...this.look(p), ...effLv(c.sts.get(p.id)!, now) }));
+    const all = c.profs.filter(p => p.born <= today && c.sts.has(p.id)).map(p => ({ id: p.id, p, e: effLv(c.sts.get(p.id)!, now) }));
+    return this.fill(real === undefined ? all : all.filter(x => x.e.best > 0), real).map(x => ({ ...this.look(x.p), ...x.e }));
   }
   /** 战力榜：本周打过对战的机器人此刻的战力 */
-  powBots(now: number): (Look & { power: number; tier: number })[] | null {
+  powBots(now: number, real?: number): (Look & { power: number; tier: number })[] | null {
     const c = this.load(); if (!c) return null; const wk = weekOf(Math.floor(now / DAY));
-    const out: (Look & { power: number; tier: number })[] = [];
-    for (const p of c.profs) { const s = c.sts.get(p.id); if (!s) continue; const e = effPw(s, now); if (e.wk === wk) out.push({ ...this.look(p), power: e.power, tier: s.tier }); }
-    return out;
+    const out: (Look & { id: number; power: number; tier: number })[] = [];
+    for (const p of c.profs) { const s = c.sts.get(p.id); if (!s) continue; const e = effPw(s, now); if (e.wk === wk) out.push({ ...this.look(p), id: p.id, power: e.power, tier: s.tier }); }
+    return this.fill(out, real).map(({ id, ...x }) => x);
   }
   /** 对战对手卡没有合适真人时：对战分最接近 target、没打过的 5 个机器人里随机一个 */
   pickOpp(now: number, target: number, used: Set<string>, seed: number): (Look & { id: number; rating: number; power: number; best: number }) | null {
@@ -93,12 +118,12 @@ export class BotStore {
     return { ...this.look(x.p), id: x.p.id, rating: x.rating, power: x.power, best: x.best };
   }
   /** 某天全部机器人的每日成绩（联赛结算真人每日名次分用） */
-  dailySecs(day: number): { secs: number; at: number }[] { return this.dailyRows(day).map(r => ({ secs: r.secs, at: r.at })); }
+  dailySecs(day: number, real?: number): { secs: number; at: number }[] { return this.fill(this.dailyRows(day), real).map(r => ({ secs: r.secs, at: r.at })); }
   /** 某周结束时机器人的战力（联赛周结算用）：有快照用快照，没有用当前状态里本周打过的 */
-  weekPowers(w: number): number[] {
-    const snap = this.sql.exec('SELECT power FROM hj_bot_week WHERE week = ?', w).toArray() as { power: number }[];
-    if (snap.length) return snap.map(r => r.power);
-    return (this.sql.exec('SELECT pw1 FROM hj_bot_st WHERE wk1 = ?', w).toArray() as { pw1: number }[]).map(r => r.pw1);
+  weekPowers(w: number, real?: number): number[] {
+    const snap = this.sql.exec('SELECT id, power FROM hj_bot_week WHERE week = ?', w).toArray() as { id: number; power: number }[];
+    if (snap.length) return this.fill(snap.map(r => ({ id: Number(r.id), power: Number(r.power) })), real).map(r => r.power);
+    return this.fill((this.sql.exec('SELECT id, pw1 FROM hj_bot_st WHERE wk1 = ?', w).toArray() as { id: number; pw1: number }[]).map(r => ({ id: Number(r.id), power: Number(r.pw1) })), real).map(r => r.power);
   }
   /** 核对用（/api/hj/bots/stat）：人数、批次、第一批生成日和指纹、状态算到哪天、今天打每日的人数、关卡榜 / 战力榜上的机器人数 */
   stat(now: number) {

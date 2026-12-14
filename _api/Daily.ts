@@ -8,7 +8,7 @@ function rng(seed: number) {
 }
 
 export const DAILY_FREE = 3, DAILY_AD = 1;
-export const DAILY_BOTS = 180;
+export const DAILY_BOTS = 49;   /* 离线降级的本地机器人：49 + 我 = 50（12-14 机器人只补到 50） */
 export const dayOf = (ms: number) => Math.floor(ms / 864e5);
 export const dayStr = (day: number) => new Date(day * 864e5).toISOString().slice(0, 10);
 /** 离下一张图（UTC 0 点）还有几秒 */
@@ -100,11 +100,11 @@ export class DailyStore {
 export interface SrvRow { name: string; face: number; secs: number; you?: boolean }
 export interface SrvBoard { day: number; total: number; top: SrvRow[]; me: { rank: number; secs: number } | null; faster?: { secs: number; n: number }; mg?: MgDaily }
 /** 服务器合并好的每日榜（机器人 = 服务器上固定的一批玩家，docs\多人与排行.md【定】12-01 21:50；server/Bots.ts mergeDailySrv）：
- *  top = 除我以外前 100；others / ahead = 现在（已上线的机器人）；full = 全天（预计奖励 / 次日结算）；q = ahead 是按哪个用时算的 */
+ *  top = 除我以外前 50；others / ahead = 现在（已上线的机器人）；full = 全天（预计奖励 / 次日结算）；q = ahead 是按哪个用时算的 */
 export interface MgDaily { top: { name: string; face: number; secs: number; av?: string; fr?: string }[]; others: number; q: number; ahead: number; full: { others: number; ahead: number } }
 export interface MRow { name: string; face: number; secs: number; me: boolean; rank: number }
-/** 榜上列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
-export const BOARD_N = 100;
+/** 榜上列几名（用户 2026-11-29 02:33 能滑动；12-14 前 100 → 前 50，真人不够 50 时机器人只补到 50）；服务器 worker.ts 也传前 50（Bots.BOARD_CAP） */
+export const BOARD_N = 50;
 /** 每日榜：联网 = 只显示服务器合并好的（客户端不再生成机器人、不混排）；srv = null 或没有 mg（离线 / 老服务器）= 只有本地机器人 + 我（降级，和 v5 一样）。
  *  ms = null：全天（预计奖励 / 次日结算），否则 = 现在 */
 export function mergeBoard(day: number, steps: number, myBest: number, me: { name: string; face: number }, srv: SrvBoard | null, ms: number | null): { top: MRow[]; rank: number; total: number } {

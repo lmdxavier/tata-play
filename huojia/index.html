@@ -36,7 +36,72 @@
 
   <link rel="stylesheet" type="text/css" href="style.css"/>
 
-<style id="hj-shell">html,body{margin:0!important;width:100%;height:100%;overflow:hidden;background:#f6d9b8!important;touch-action:none;-webkit-user-select:none;user-select:none}#GameDiv,#Cocos3dGameContainer,#GameCanvas{width:100%!important;height:100%!important}</style><script>window.__BUILD="v38"</script><script>if(/crazygames/i.test(location.hostname+" "+document.referrer))document.write('<script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"><\/script>')</script></head>
+<style id="hj-shell">html,body{margin:0!important;width:100%;height:100%;overflow:hidden;background:#f6d9b8!important;touch-action:none;-webkit-user-select:none;user-select:none}#GameDiv,#Cocos3dGameContainer,#GameCanvas{width:100%!important;height:100%!important}</style><script>window.__BUILD="v41"</script><script id="hj-plat" data-plat="crazygames">/* 平台启动适配 · CrazyGames（polish_build.py 构建时整段插进 index.html 的 <head>；换平台 = 换掉这个文件，见 docs\平台适配.md「平台适配清单」）
+ * 接口（所有平台的 *_boot.js 都要满足）：
+ *   - 只在本平台生效（别的网站什么都不做，tata-play / 本地照常跑 localStorage）；
+ *   - 设 window.__platBoot = Promise（总是 resolve，不 reject）：index.html 等它完成才 System.import 游戏；
+ * CrazyGames 要做的：
+ *   1. 加载 SDK v3 → SDK.init()；把 SDK.init 换成返回同一个 promise（Ads.init 会再调一次，不重复初始化），且最多等 8 秒（平台不回应也不卡死游戏）；
+ *   2. 存档走 Data module（平台要求：有进度的游戏必须接 Data module / 自有后端 / APS 之一，提交表单选 Data Module）：
+ *      启动时以平台存档为准——清掉本机 hj_ 开头的键，再按键名清单 hj__keys 从 SDK.data 填回 localStorage；
+ *      之后 localStorage.setItem / removeItem 写 hj_ 键时同步写 SDK.data（埋点 hj_tk_ 只留本机，不进平台存档）。
+ *      游戏代码照旧读写 localStorage，不用改。
+ *   3. 初始化超过 8 秒就先开游戏、不接管存档（不在游戏中途用平台存档覆盖本机）。
+ */
+(function () {
+  var w = window;
+  if (!/crazygames/i.test(location.hostname + ' ' + document.referrer)) return;
+  w.__platBoot = new Promise(function (done) {
+    var finished = false, fin = function () { if (!finished) { finished = true; done(); } };
+    setTimeout(fin, 8000);
+    var go = function () {
+      var S = w.CrazyGames && w.CrazyGames.SDK;
+      if (!S) { fin(); return; }
+      var p, p8;
+      try { p = Promise.resolve(S.init()); } catch (x) { p = Promise.reject(x); }
+      p8 = Promise.race([p.catch(function () { }), new Promise(function (r) { setTimeout(r, 8000); })]);
+      S.init = function () { return p8; };
+      p.then(function () {
+        if (finished) return;
+        try {
+          if (S.environment === 'crazygames' && S.data) {
+            var D = S.data, P = Storage.prototype, ls = w.localStorage, set = P.setItem, rm = P.removeItem, IDX = 'hj__keys';
+            var mine = function (k) { return typeof k === 'string' && k.indexOf('hj_') === 0 && k.indexOf('hj_tk_') !== 0 && k !== IDX; };
+            /* 先把平台存档整份读出来，再清本机：平台的游客数据可能就存在本机同名键里，先清会丢 */
+            var keys = []; try { keys = JSON.parse(D.getItem(IDX) || '[]') || []; } catch (e) { keys = []; }
+            var vals = {}, i, k;
+            for (i = 0; i < keys.length; i++) { var v = D.getItem(keys[i]); if (v !== null && v !== undefined) vals[keys[i]] = String(v); }
+            var old = [];
+            for (i = 0; i < ls.length; i++) { k = ls.key(i); if (mine(k)) old.push(k); }
+            for (i = 0; i < old.length; i++) rm.call(ls, old[i]);
+            var idx = {}, busy = false;
+            for (k in vals) { set.call(ls, k, vals[k]); idx[k] = 1; }
+            /* busy：往平台写的过程中，平台 SDK 自己再写本机（游客数据用同名键落地）时只写本机、不再转发，否则来回调用到栈溢出（2026-12-13 平台上卡死的原因） */
+            var fwd = function (f) { if (busy) return; busy = true; try { f(); } catch (e) { } busy = false; };
+            var saveIdx = function () { D.setItem(IDX, JSON.stringify(Object.keys(idx))); };
+            P.setItem = function (k, v) { set.call(this, k, v); if (this === ls && mine(k)) fwd(function () { D.setItem(k, String(v)); if (!idx[k]) { idx[k] = 1; saveIdx(); } }); };
+            P.removeItem = function (k) { rm.call(this, k); if (this === ls && mine(k)) fwd(function () { D.removeItem(k); if (idx[k]) { delete idx[k]; saveIdx(); } }); };
+            w.__platData = 'crazygames';
+          }
+        } catch (e) { }
+        /* 测试用：QA Tool「Invite parameters simulation」填 {"hjtick":"1"} → 用 Worker 计时器顶替 rAF。
+         * 为什么：Claude 用的内置浏览器面板一隐藏，页面不可见 → rAF 停、主线程计时器限到 1 次/秒 → 游戏卡在加载、QA 测不了；Worker 里的计时器不受限。
+         * 真玩家不会带这个参数，行为不变；同一段在 preview-template/index.ejs（?rafpoly=1）。 */
+        try { if (S.game && S.game.getInviteParam && S.game.getInviteParam('hjtick') === '1') { var q = [], n = 0, wk = new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},16)'], { type: 'text/javascript' })));
+          wk.onmessage = function () { var c = q; q = []; var t = performance.now(); for (var i = 0; i < c.length; i++) if (c[i]) { try { c[i][1](t); } catch (e) { setTimeout(function () { throw e; }); } } };
+          w.requestAnimationFrame = function (cb) { n++; q.push([n, cb]); return n; };
+          w.cancelAnimationFrame = function (id) { for (var k = 0; k < q.length; k++) if (q[k] && q[k][0] === id) q[k] = null; };
+          w.__hjTick = 'worker'; } } catch (e) { }
+        fin();
+      }, fin);
+    };
+    var s = document.createElement('script');
+    s.src = 'https://sdk.crazygames.com/crazygames-sdk-v3.js';
+    s.onload = go; s.onerror = fin;
+    document.head.appendChild(s);
+  });
+})();
+</script></head>
 <body>
   <div id="GameDiv" cc_exact_fit_screen="true">
       <div id="Cocos3dGameContainer">
@@ -57,7 +122,7 @@
 <script src="src/import-map.json" type="systemjs-importmap" charset="utf-8"> </script>
 
 <script>
-    System.import('./index.js').catch(function(err) { console.error(err); })
+    (window.__platBoot||Promise.resolve()).then(function(){return System.import('./index.js')}).catch(function(err) { console.error(err); })
 </script>
 
 </body>

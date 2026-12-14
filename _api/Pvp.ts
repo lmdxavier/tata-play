@@ -4,7 +4,7 @@ export const ELO0 = 1000, ELO_K = 32, PASSIVE_CAP = 50;      // 开局 1000；K 
 export const PVP_FREE = 5, PVP_AD = 3, PVP_REFRESH = 3;      // 每天免费 5 场 + 看广告最多 3 场；「换一批」每天 3 次
 export const PVP_UNLOCK = 12;                                // 打过第 12 关才开（和每日挑战一样）
 export const PVP_AHEAD = 5;                                  // 比的关最多比我的进度高 5 关（且用到的机制我都学过）
-export const POWER_BOTS = 120;                               // 战力榜机器人：120 − 真人数
+export const POWER_BOTS = 49;   /* 离线降级的战力榜机器人：49 − 真人数，加我 = 50（12-14 机器人只补到 50） */
 export const DAILY_PTS_MAX = 350;
 
 export function prng(seed: number) {   // mulberry32（和 SortSim / Daily 的 rng 同一种）
@@ -87,8 +87,8 @@ export interface Offer { key: string; id: string; name: string; face: number; av
 export interface League { rating: number; best: number; power: number; parts: PowerParts; streak: number; today: number; refreshLeft: number; offers: Offer[];
   board: { top: { name: string; face: number; power: number; you?: boolean; tier?: number }[]; total: number; ahead: number; me: number; youIn?: boolean; mg?: MgPower };
   defense: { n: number; delta: number } | null; settle: { week: number; rank: number; total: number; coins: number; tier: number } | null; tier: number; day: number }
-/** 战力榜列几名（用户 2026-11-29 02:33：前 100、能滑动）；服务器 worker.ts 也传前 100 */
-export const POWER_N = 100;
+/** 战力榜列几名（用户 2026-11-29 02:33 能滑动；12-14 改前 50）；服务器 worker.ts 也传前 50 */
+export const POWER_N = 50;
 /** 服务器合并好的榜（机器人 = 服务器上固定的一批玩家，docs\多人与排行.md【定】12-01 21:50；合并在服务器 server/Bots.ts merge*Srv）：
  *  top = 除我以外前 100（真人 + 机器人，已排好）；others = 除我以外的总人数；ahead = 排在我前面的人数（按服务器认的我的成绩算） */
 export interface MgPower { top: { name: string; face: number; power: number; tier?: number; av?: string; fr?: string }[]; others: number; ahead: number }
@@ -112,10 +112,10 @@ export function mergePower(week: number, myPower: number, me: { name: string; fa
 
 // ---- 关卡进度榜（v22 补，用户 2026-11-29 03:22：排行榜默认就是推图的关卡进度榜）----
 // 死榜：按最高关（内部关号，显示用 Shop.showSort）降序；同关先到达的在前。机器人 = LV_BOTS − 真人数（和战力榜同一量级、同一补位做法）。
-export const LV_BOTS = 120;
+export const LV_BOTS = 49;   /* 离线降级：49 − 真人数，加我 = 50（12-14） */
 export const LV_EPOCH = 20780;   // 2026-11-23：机器人从这天起「开始玩」，之后每天慢慢涨
 export const LV_CAP = 390;       // 关卡表到第 400 关
-export const LV_N = 100;         // 榜上列前 100
+export const LV_N = 50;          /* 榜上列前 50（12-14 用户：前 100 → 前 50） */
 export interface LBot { seed: number; best: number }
 /** 第 i 个机器人在 day 那天的最高关：起点（大多数 4–60 关，少数高手 150–260 关）+ 增长（先快后慢，约 1/4 已经不玩了，停在起点） */
 export function lvBotBest(i: number, day: number) {

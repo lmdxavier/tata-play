@@ -25,6 +25,8 @@ export const HABITS: Record<Habit, { w: number; pDaily: number; pLv: number; pPv
   casual: { w: 20, pDaily: 0.4, pLv: 0.35, pPvp: 0.15, pPvpWkd: 0.2, rate: [1, 4] },       // 偶尔玩
 };
 export const BOT_N = 450;              // 第一批人数（【定】约 300；有约 1/4 还没「入坑」、一部分已流失，同时在玩的约 230）
+/** 三个榜上最多列几人 = 机器人只补到几人（12-14 用户：前 100 → 前 50，真人不够 50 时机器人只补到 50）；客户端 Daily.BOARD_N / Pvp.POWER_N / LV_N 同值 */
+export const BOARD_CAP = 50;
 export const BOT_POP = 420;            // 同时在玩的总人数目标：在玩的机器人 > BOT_POP − 活跃真人数 时，多出来的退场（真人多了机器人逐步减少）
 
 const gauss = (r: () => number) => { let u = 0, v = 0; while (u === 0) u = r(); while (v === 0) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -147,7 +149,7 @@ export interface Look { name: string; face: number; av: string; fr: string }
 export interface MgDaily { top: { name: string; face: number; secs: number; av?: string; fr?: string }[]; others: number; q: number; ahead: number; full: { others: number; ahead: number } }
 /** 每日挑战：dob = HjDaily.board 的结果（真人前 100 + 总数 + 我的名次 / faster）；bots = 当天打了的机器人（含还没到上线时刻的）。
  *  q = 用哪个用时算名次（客户端传的 secs，没传就用服务器记的我的成绩）。ahead / others = 现在（只算已上线的机器人）；full = 全天（预计奖励 / 次日结算） */
-export function mergeDailySrv(dob: { total: number; top: { name: string; face: number; secs: number; you?: boolean }[]; me: { rank: number; secs: number } | null; faster?: { secs: number; n: number } }, bots: (Look & { secs: number; at: number })[], now: number, qIn: number, N = 100): MgDaily {
+export function mergeDailySrv(dob: { total: number; top: { name: string; face: number; secs: number; you?: boolean }[]; me: { rank: number; secs: number } | null; faster?: { secs: number; n: number } }, bots: (Look & { secs: number; at: number })[], now: number, qIn: number, N = BOARD_CAP): MgDaily {
   const q = qIn > 0 ? qIn : dob.me ? dob.me.secs : 0;
   const realOthers = Math.max(0, dob.total - (dob.me ? 1 : 0));
   const realAhead = !q ? 0 : dob.me && dob.me.secs === q ? dob.me.rank - 1 : dob.faster && dob.faster.secs === q ? dob.faster.n : dob.top.filter(r => !r.you && r.secs < q).length;
@@ -161,7 +163,7 @@ export function mergeDailySrv(dob: { total: number; top: { name: string; face: n
 }
 export interface MgLevel { top: { name: string; face: number; best: number; av?: string; fr?: string }[]; others: number; ahead: number }
 /** 关卡进度：lv = HjLeague.lvboard（真人前 100 带到达时刻 at、others、ahead、myB / myAt）；bots = 已经开始玩（best > 0）的机器人的有效值。同关先到在前 */
-export function mergeLevelSrv(lv: { top: { name: string; face: number; best: number; at?: number; you?: boolean }[]; others: number; ahead: number; myB: number; myAt: number }, bots: (Look & { best: number; at: number })[], N = 100): MgLevel {
+export function mergeLevelSrv(lv: { top: { name: string; face: number; best: number; at?: number; you?: boolean }[]; others: number; ahead: number; myB: number; myAt: number }, bots: (Look & { best: number; at: number })[], N = BOARD_CAP): MgLevel {
   const bs = bots.filter(b => b.best > 0);
   type R = MgLevel['top'][number] & { at: number };
   const rows: R[] = lv.top.filter(r => !r.you).map(r => ({ name: r.name, face: r.face, best: r.best, at: r.at ?? 0 }));
@@ -172,7 +174,7 @@ export function mergeLevelSrv(lv: { top: { name: string; face: number; best: num
 }
 export interface MgPower { top: { name: string; face: number; power: number; tier?: number; av?: string; fr?: string }[]; others: number; ahead: number }
 /** 本周战力：board = HjLeague.boardOf（真人前 100、本周真人总数 total、比我高的真人数 ahead、我的战力 me、我在不在本周 youIn）；bots = 本周打过对战的机器人 */
-export function mergePowerSrv(board: { top: { name: string; face: number; power: number; tier?: number; you?: boolean }[]; total: number; ahead: number; me: number; youIn?: boolean }, bots: (Look & { power: number; tier: number })[], N = 100): MgPower {
+export function mergePowerSrv(board: { top: { name: string; face: number; power: number; tier?: number; you?: boolean }[]; total: number; ahead: number; me: number; youIn?: boolean }, bots: (Look & { power: number; tier: number })[], N = BOARD_CAP): MgPower {
   const rows: MgPower['top'] = board.top.filter(r => !r.you).map(r => ({ name: r.name, face: r.face, power: r.power, tier: r.tier }));
   for (const b of bots) rows.push({ name: b.name, face: b.face, power: b.power, tier: b.tier, av: b.av, fr: b.fr });
   rows.sort((a, b) => b.power - a.power);
