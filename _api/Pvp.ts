@@ -2,6 +2,7 @@
 // 不 import 别的文件（Node strip-types 解析不了不带扩展名的 import）；名字 / 头像由调用方用 Daily.nameFor(seed) 算。
 export const ELO0 = 1000, ELO_K = 32, PASSIVE_CAP = 50;      // 开局 1000；K = 32；每人每天被动掉分上限 50
 export const PVP_FREE = 5, PVP_AD = 3, PVP_REFRESH = 3;      // 每天免费 5 场 + 看广告最多 3 场；「换一批」每天 3 次
+export const COOP_UNLOCK = 9;                                // 好友合作：打过第 9 关（内部关号）才开（用户 12-13 21:30 定第 9 关：对战第 12 关要先学会的机制多，合作放它前面；21:13「第 2 关就进一个不知道怎么玩的复杂关，太早」；原来打过第 2 关）
 export const PVP_UNLOCK = 12;                                // 打过第 12 关才开（和每日挑战一样）
 export const PVP_AHEAD = 5;                                  // 比的关最多比我的进度高 5 关（且用到的机制我都学过）
 export const POWER_BOTS = 49;   /* 离线降级的战力榜机器人：49 − 真人数，加我 = 50（12-14 机器人只补到 50） */

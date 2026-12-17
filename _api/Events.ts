@@ -36,6 +36,22 @@ export function evAdd(sql: Sql, b: EvBatch): number {
   if (Math.random() < 0.01) sql.exec('DELETE FROM ev WHERE at < ?', now - KEEP_DAYS * 864e5);   // 偶尔清掉太老的
   return n;
 }
+/** 持有清单（用户 12-17）：每人一行、新的盖旧的。同一内容同一天不重写；每天最多收 HOLD_CAP 次（和排行榜共用免费写入额度） */
+export interface HoldIn { uid: string; env: string; ver: string; have: string[]; use: string[] }
+const HOLD_CAP = 8000, HOLD_KEEP = 365, HID = /^(fr|av|dc):[A-Za-z0-9_]{1,24}$/;
+function holdInit(sql: Sql) { evInit(sql); sql.exec('CREATE TABLE IF NOT EXISTS hold (uid TEXT PRIMARY KEY, at INTEGER, env TEXT, ver TEXT, have TEXT, use TEXT) WITHOUT ROWID'); }
+export function holdPut(sql: Sql, b: HoldIn): number {
+  holdInit(sql); if (!ok(b.uid, /^[0-9a-f]{16,32}$/, 32) || !Array.isArray(b.have) || !Array.isArray(b.use)) return 0;
+  const env = ok(b.env, /^[a-z]{1,12}$/, 12) ? b.env : '?', ver = ok(b.ver, /^[\w.\-]{1,24}$/, 24) ? b.ver : '?'; if (env === 'dev') return 0;
+  const cl = (a: unknown[]) => JSON.stringify(Array.from(new Set(a.slice(0, 1000).filter(x => ok(x, HID, 30)))).sort()), have = cl(b.have), use = cl(b.use), now = Date.now(), day = Math.floor(now / 864e5);
+  const old = sql.exec('SELECT at, have, use FROM hold WHERE uid = ?', b.uid).toArray()[0] as { at: number; have: string; use: string } | undefined;
+  if (old && Math.floor(old.at / 864e5) === day && old.have === have && old.use === use) return 1;
+  const k = -day, used = (sql.exec('SELECT n FROM evday WHERE day = ?', k).toArray()[0] as { n: number } | undefined)?.n || 0; if (used >= HOLD_CAP) return 0;   // evday 里用负的天数记快照次数
+  sql.exec('INSERT INTO hold VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET at = excluded.at, env = excluded.env, ver = excluded.ver, have = excluded.have, use = excluded.use', b.uid, now, env, ver, have, use);
+  sql.exec('INSERT INTO evday VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1', k);
+  if (Math.random() < 0.01) sql.exec('DELETE FROM hold WHERE at < ?', now - HOLD_KEEP * 864e5);   // 一年没打开过的清掉
+  return 1;
+}
 const rows = (sql: Sql, q: string, ...a: unknown[]) => sql.exec(q, ...a).toArray() as Record<string, unknown>[];
 /** 查看页用的查询。envF = 'all' | 'dev' | 'live'…（dev = 本机 / 局域网预览，test = 正式测试网址，live = 外部平台） */
 export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown {
@@ -90,6 +106,17 @@ export function evQuery(sql: Sql, k: string, p: Record<string, string>): unknown
     const tut = rows(sql, "SELECT e, COUNT(DISTINCT uid) AS players FROM ev WHERE c = 'design' AND (e LIKE 'tut_%' OR e LIKE 'first_%') AND at >= ?" + W + ' GROUP BY e ORDER BY players DESC', since, ...A);
     const boost = rows(sql, "SELECT json_extract(d, '$.id') AS id, COUNT(*) AS k, COUNT(DISTINCT uid) AS players FROM ev WHERE e = 'boost_use' AND at >= ?" + W + ' GROUP BY id ORDER BY k DESC', since, ...A);
     return { tut, boost };
+  }
+  if (k === 'hold') {   // 每件东西：多少人有、多少人正在用、近 30 天打开过的持有者。不看「最近几天」筛选（清单是现状，不是流水）
+    holdInit(sql); const act = Date.now() - 30 * 864e5;
+    const tot = rows(sql, 'SELECT COUNT(*) AS n, SUM(at >= ?) AS act FROM hold WHERE 1' + W, act, ...A)[0];
+    const have = rows(sql, 'SELECT j.value AS id, COUNT(*) AS n, SUM(at >= ?) AS act FROM hold, json_each(hold.have) j WHERE 1' + W + ' GROUP BY j.value', act, ...A), use = rows(sql, 'SELECT j.value AS id, COUNT(*) AS n FROM hold, json_each(hold.use) j WHERE 1' + W + ' GROUP BY j.value', ...A);
+    return { tot, have, use };
+  }
+  if (k === 'reward') {   // 领奖（用户 12-17）：每个来源 + 期 + 档：多少人领到、是开始玩的第几天、累计玩了几分钟；活动另有「从攒到第一个起用了几天」。每人每档只算第一次
+    const total = (rows(sql, 'SELECT COUNT(DISTINCT uid) AS k FROM ev WHERE at >= ?' + W, since, ...A)[0] || {}).k || 0;
+    const list = rows(sql, "SELECT src, per, i, COUNT(*) AS players, SUM(k) AS times, AVG(day) AS day, MIN(day) AS dayMin, AVG(mn) AS mins, MIN(mn) AS minsMin, AVG(ed) AS ed, MIN(ed) AS edMin, SUM(ed <= 2) AS ed2 FROM (SELECT uid, json_extract(d, '$.src') AS src, COALESCE(json_extract(d, '$.per'), 0) AS per, json_extract(d, '$.i') AS i, COUNT(*) AS k, MIN(json_extract(d, '$.day')) AS day, MIN(json_extract(d, '$.min')) AS mn, MIN(json_extract(d, '$.ed')) AS ed FROM ev WHERE e = 'reward' AND at >= ?" + W + ' GROUP BY uid, src, per, i) GROUP BY src, per, i ORDER BY per DESC, src, i LIMIT 500', since, ...A);
+    return { total, list };
   }
   return { error: 'bad-k' };
 }

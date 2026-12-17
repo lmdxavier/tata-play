@@ -15,7 +15,7 @@ export interface Sql { exec(q: string, ...b: unknown[]): { toArray(): any[]; one
 export interface BotDeps { realDaily(d: number): Promise<{ secs: number; at: number }[] | null>; realWeekPowers(w: number): number[] | Promise<number[]>; realActive(): number | Promise<number>; steps(d: number): number | null }
 const DAY = 864e5;
 /** 外观池版本：改了 bot_pools.json 的比例、要已有机器人跟着重抽时加一 */
-export const LOOK_V = '2';
+export const LOOK_V = '3';
 const P_COLS = ['id', 'batch', 'name', 'face', 'av', 'fr', 'habit', 'spt', 'rate', 'born', 'quit', 'rk', 'lookDay'] as const;
 const ST_COLS = ['id', 'day', 'best0', 'at0', 'best1', 't1', 'r0', 'r1', 'wk0', 'wk1', 'pw0', 'pw1', 'streak', 'lastPvp', 'dsum', 'tier'] as const;
 const SCHEMA = [

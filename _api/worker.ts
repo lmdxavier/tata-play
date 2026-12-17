@@ -13,7 +13,10 @@ import { cgVerify, cgName } from './CgAuth.ts';   // CrazyGames 用户 token 验
 import { mergeDailySrv, mergeLevelSrv, mergePowerSrv } from './Bots.ts';
 import type { Pools } from './Bots.ts';
 import { BotStore } from './BotsDb.ts';
-import { evAdd, evQuery } from './Events.ts';   // 埋点（docs\埋点与数据.md）：存在 HjDaily 类的独立实例 'hj-ev'
+import { evAdd, evQuery, holdPut } from './Events.ts';
+import type { HoldIn } from './Events.ts';
+import REWARDS from './reward_list.json';   // 奖励总表（tools/gen_reward_list.py 生成）
+// 埋点（docs\埋点与数据.md）：存在 HjDaily 类的独立实例 'hj-ev'
 import type { EvBatch } from './Events.ts';
 import { EV_VIEW, PRIVACY } from './EvView.ts';
 import POOLS from './bot_pools.json';   // 机器人外观池（tools/gen_bots.mjs --pools 从客户端 BotLook 生成）
@@ -72,6 +75,7 @@ export class HjDaily extends DurableObject<Env> {
   /** v9：当天全部真人成绩（联赛 DO 换天时算每日名次分用） */
   // 埋点：只在 'hj-ev' 这个实例里用（每日榜实例不会调到）
   evAdd(b: EvBatch): number { return evAdd(this.sql as any, b); }
+  holdPut(b: HoldIn): number { return holdPut(this.sql as any, b); }
   evQuery(k: string, p: Record<string, string>): unknown { return evQuery(this.sql as any, k, p); }
   all(): { uid: string; secs: number; at: number }[] { return this.sql.exec('SELECT uid, secs, at FROM s').toArray() as unknown as { uid: string; secs: number; at: number }[]; }
 }
@@ -654,6 +658,12 @@ export default {
         let b: EvBatch; try { b = JSON.parse(txt); } catch (e) { return json({ error: 'bad-json' }, 400); }
         return json({ ok: true, n: await evStub(env).evAdd(b) });
       }
+      if (url.pathname === '/api/hj/hold' && req.method === 'POST') {   // 持有清单快照：每人一份，新的盖旧的
+        const txt = await req.text(); if (txt.length > 32768) return json({ error: 'too-big' }, 413);
+        let b: HoldIn; try { b = JSON.parse(txt); } catch (e) { return json({ error: 'bad-json' }, 400); }
+        return json({ ok: true, n: await evStub(env).holdPut(b) });
+      }
+      if (url.pathname === '/api/hj/ev/rewards' && req.method === 'GET') return json(REWARDS, 200, { 'cache-control': 'no-cache' });
       if (url.pathname === '/api/hj/ev/q' && req.method === 'GET') return json(await evStub(env).evQuery(url.searchParams.get('k') || 'summary', Object.fromEntries(url.searchParams)), 200, { 'cache-control': 'no-store' });
       if (url.pathname === '/api/hj/privacy' && req.method === 'GET') return new Response(PRIVACY, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'max-age=3600' } });
       if (url.pathname === '/api/hj/ev/view' && req.method === 'GET') return new Response(EV_VIEW, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
