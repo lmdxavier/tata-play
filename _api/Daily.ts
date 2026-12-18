@@ -20,24 +20,24 @@ export interface Bot { name: string; face: number; secs: number }
 const NA = ['Mia', 'Leo', 'Kai', 'Luna', 'Zoe', 'Max', 'Ava', 'Finn', 'Ivy', 'Noah', 'Ella', 'Sam', 'Nora', 'Jay', 'Lily', 'Owen', 'Ruby', 'Theo', 'Aria', 'Ben',
   'Yuki', 'Hana', 'Mei', 'Rin', 'Sora', 'Lea', 'Tom', 'Emi', 'Ana', 'Dani', 'Lucas', 'Sofia', 'Omar', 'Lina', 'Ravi', 'Maya', 'Ezra', 'Nina', 'Ali', 'Tara',
   'Jake', 'Chloe', 'Mateo', 'Grace', 'Elif', 'Pablo', 'Anya', 'Lars', 'Ines', 'Diego', 'Kenji', 'Amara', 'Felix', 'Julia', 'Hugo', 'Zara', 'Ethan', 'Bella', 'Yusuf', 'Clara'];
-// 12-01 用户：机器人要看着像真人（总目标，细节自己定）。原来一半是「Rin_76」同一格式，比头像更露馅 → 照真实平台用户名的几种常见样子混着出：
-//   ① CrazyGames 默认用户名「形容词名词.4 位码」（新玩家多数不改，例 RustyCake.ZU9H） ② 只写名字（大小写随意、偶尔重复字母） ③ 名字 + 年份 / 随意数字
-//   ④ 爱好 / 物件类小写 id（带或不带下划线） ⑤ 名字 + 姓首字母
-const ADJ = ['Rusty', 'Silly', 'Happy', 'Sleepy', 'Lucky', 'Fuzzy', 'Brave', 'Shiny', 'Sneaky', 'Jolly', 'Tiny', 'Witty', 'Cozy', 'Swift', 'Gentle', 'Bouncy', 'Clever', 'Mighty', 'Quiet', 'Crispy'];
-const NOUN = ['Cake', 'Muffin', 'Otter', 'Pickle', 'Comet', 'Waffle', 'Panda', 'Taco', 'Bean', 'Noodle', 'Badger', 'Pebble', 'Cookie', 'Falcon', 'Donut', 'Mango', 'Turtle', 'Biscuit', 'Rocket', 'Kiwi'];
+// 12-01 用户：机器人要看着像真人（总目标，细节自己定）。12-18 用户：真人在 CrazyGames 用的是自己注册的用户名，没人用「CleverNoodle.8982」这种一大长串 → 去掉「形容词名词.4 位码」，全部 ≤12 位、像自己起的名字：
+//   ① 名字 + 两位数 / 年份（luna07、Kai2011） ② 只写名字（大小写随意、偶尔重复字母） ③ 爱好 / 物件类小写 id（mochi99、dinoking） ④ 名字 + 姓首字母（NoahP） ⑤ 名字 + 短词（LunaCat、kai_pro）
 const HOB = ['cookie', 'kitty', 'gamer', 'bunny', 'boba', 'pixel', 'mochi', 'dino', 'potato', 'starry', 'sunny', 'froggy', 'panda', 'bubble', 'peach', 'shadow', 'cupcake', 'llama', 'sushi', 'ninja'];
-const HOB2 = ['lover', 'queen', 'king', 'fan', 'girl', 'boy', 'master', 'world', 'time', 'cat', 'pro', 'life'];
+const HOB2 = ['lover', 'queen', 'king', 'fan', 'girl', 'boy', 'pro', 'cat', 'xd', 'yt', 'gg'];
 const B32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-function genName(r: () => number): string {
-  const pk = <T>(a: T[]) => a[Math.floor(r() * a.length)], k = r(), a = pk(NA);
-  if (k < 0.34) { let c = ''; for (let i = 0; i < 4; i++) c += B32[Math.floor(r() * B32.length)]; return pk(ADJ) + pk(NOUN) + '.' + c; }
-  if (k < 0.56) { const q = r(); const s = q < 0.3 ? a.toLowerCase() : q < 0.42 ? a + a[a.length - 1] + a[a.length - 1] : q < 0.5 ? a.toUpperCase() : a; return s; }
-  if (k < 0.74) { const q = r(), lo = r() < 0.5; const n = q < 0.4 ? '' + (1990 + Math.floor(r() * 24)) : q < 0.7 ? '' + Math.floor(r() * 10) + Math.floor(r() * 10) : '' + (1 + Math.floor(r() * 999)); return (lo ? a.toLowerCase() : a) + (r() < 0.25 ? '_' : '') + n; }
-  if (k < 0.9) { const h = pk(HOB), t = pk(HOB2), q = r(); return q < 0.4 ? h + t : q < 0.7 ? h + '_' + t : h + t + Math.floor(r() * 100); }
-  return a + B32[Math.floor(r() * 24)] + (r() < 0.5 ? '_' : '') + Math.floor(r() * 100);
+const NAME_MAX = 12;
+function genName1(r: () => number): string {
+  const pk = <T>(a: T[]) => a[Math.floor(r() * a.length)], k = r(), a = pk(NA), lo = r() < 0.5 ? a.toLowerCase() : a;
+  if (k < 0.32) { const q = r(); const n = q < 0.3 ? '' + (2000 + Math.floor(r() * 14)) : q < 0.8 ? '' + Math.floor(r() * 10) + Math.floor(r() * 10) : '' + (1 + Math.floor(r() * 9)); return lo + (r() < 0.2 ? '_' : '') + n; }
+  if (k < 0.52) { const q = r(); return q < 0.35 ? a.toLowerCase() : q < 0.5 ? a + a[a.length - 1] + a[a.length - 1] : q < 0.56 ? a.toUpperCase() : a; }
+  if (k < 0.74) { const h = pk(HOB), q = r(); return q < 0.4 ? h + Math.floor(r() * 100) : q < 0.8 ? h + pk(HOB2) : h + '_' + pk(HOB2); }
+  if (k < 0.88) return a + B32[Math.floor(r() * 24)] + (r() < 0.4 ? '' + Math.floor(r() * 10) : '');
+  return lo + (r() < 0.3 ? '_' : '') + pk(['Cat', 'Pro', 'Plays', 'Fox', 'Bear', 'Star', 'Bee', 'Joy']).replace(/^./, c => lo === a ? c : c.toLowerCase());
 }
-/** CrazyGames 用户名规则：6–20 位、只有字母数字 . _（真人默认用平台名，机器人得长得一样）→ 不够 6 位补数字 */
-function cgName(r: () => number): string { let s = genName(r).replace(/[^A-Za-z0-9._]/g, ''); while (s.length < 6) s += Math.floor(r() * 10); return s.slice(0, 20); }
+function genName(r: () => number): string { for (let g = 0; g < 8; g++) { const s = genName1(r); if (s.length <= NAME_MAX) return s; } return pk0(NA, r); }
+const pk0 = (a: string[], r: () => number) => a[Math.floor(r() * a.length)];
+/** CrazyGames 用户名规则：6–20 位、只有字母数字 . _ → 不够 6 位补数字（Leo → Leo482，像自己加的） */
+function cgName(r: () => number): string { let s = genName(r).replace(/[^A-Za-z0-9._]/g, ''); while (s.length < 6) s += Math.floor(r() * 10); return s.slice(0, NAME_MAX); }
 /** 当天全部机器人（同一天永远一样）：用时按「参考步数 × 1.75 秒」为中位数的对数正态分布，最快约中位数的 6 成 */
 export function bots(day: number, steps: number): Bot[] {
   const r = rng(day * 977 + 3); const med = Math.max(25, steps * 1.75); const out: Bot[] = []; const used = new Set<string>();

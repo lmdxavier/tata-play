@@ -12,22 +12,30 @@ export type Habit = 'daily' | 'allround' | 'pusher' | 'weekend' | 'casual';
 export interface BotProf { id: number; batch: number; name: string; face: number; av: string; fr: string; habit: Habit; spt: number; rate: number; born: number; quit: number; rk: number; lookDay: number }
 /** 每天的状态（hj_bot_st 表一行）。*0 = 当天 0 点、*1 = 当天上线（t1）之后；t1 = 0 表示今天不上线 */
 export interface BotSt { id: number; day: number; best0: number; at0: number; best1: number; t1: number; r0: number; r1: number; wk0: number; wk1: number; pw0: number; pw1: number; streak: number; lastPvp: number; dsum: number; tier: number }
-export interface Pools { photo: string[]; cartoon: [string[], number][]; def: [string, number][]; kindW: [string, number][]; frCommon: string[]; frRare: string[]; frLive: string[]; tierW: [string, number][] }
+/** 框的获得方式（tools/gen_bots.mjs --pools 从客户端 Meta 算）：start 开局送 / ck 签到第 n 天 / shop 星星 n / lv 打过第 n 个整理关（小店等级、大宝箱）；live = 动态 */
+export interface FrameSrc { id: string; src: 'start' | 'ck' | 'shop' | 'lv'; n: number; live: boolean }
+export interface Pools { photo: string[]; cartoon: [string[], number][]; def: [string, number][]; kindW: [string, number][]; frames: FrameSrc[] }
 
 export const LV_CAP = 390;           // 关卡表到第 400 关（同 Pvp.LV_CAP）
 export const DAY_MS = 864e5;
 /** 活跃习惯（【定】里举的：天天打每日 / 只推关 / 周末打对战 / 玩一阵流失（= quit，任何习惯都可能）…）。p* = 某天做这件事的概率；rate = 刚开始每个推关日涨几关 */
 export const HABITS: Record<Habit, { w: number; pDaily: number; pLv: number; pPvp: number; pPvpWkd: number; rate: [number, number] }> = {
-  daily: { w: 25, pDaily: 0.88, pLv: 0.45, pPvp: 0.3, pPvpWkd: 0.35, rate: [1.5, 5] },      // 天天打每日挑战
-  allround: { w: 20, pDaily: 0.7, pLv: 0.7, pPvp: 0.55, pPvpWkd: 0.6, rate: [3, 9] },      // 什么都玩
-  pusher: { w: 20, pDaily: 0.15, pLv: 0.85, pPvp: 0.05, pPvpWkd: 0.08, rate: [5, 13] },     // 只推关
-  weekend: { w: 15, pDaily: 0.35, pLv: 0.35, pPvp: 0.12, pPvpWkd: 0.9, rate: [2, 6] },     // 周末打对战
-  casual: { w: 20, pDaily: 0.4, pLv: 0.35, pPvp: 0.15, pPvpWkd: 0.2, rate: [1, 4] },       // 偶尔玩
+  daily: { w: 25, pDaily: 0.97, pLv: 0.45, pPvp: 0.3, pPvpWkd: 0.35, rate: [1.5, 5] },      // 天天打每日挑战
+  allround: { w: 20, pDaily: 0.9, pLv: 0.7, pPvp: 0.55, pPvpWkd: 0.6, rate: [3, 9] },      // 什么都玩
+  pusher: { w: 20, pDaily: 0.65, pLv: 0.85, pPvp: 0.05, pPvpWkd: 0.08, rate: [5, 13] },     // 主要推关
+  weekend: { w: 15, pDaily: 0.75, pLv: 0.35, pPvp: 0.12, pPvpWkd: 0.9, rate: [2, 6] },     // 周末打对战
+  casual: { w: 20, pDaily: 0.75, pLv: 0.35, pPvp: 0.15, pPvpWkd: 0.2, rate: [1, 4] },       // 偶尔玩（12-18：50 人固定圈子，每日榜每天约 40 人 → 打每日的概率整体调高）
 };
-export const BOT_N = 450;              // 第一批人数（【定】约 300；有约 1/4 还没「入坑」、一部分已流失，同时在玩的约 230）
+export const BOT_N = 50;               // 12-18 用户：榜上只放 50 人 → 机器人就是固定 50 个「老玩家圈子」，全部在玩、不流失（新人 / 中段 / 老玩家分层，genBatch）
+/** 每日挑战解锁：打过第 6 个整理关（= 客户端 SortSim.DAILY_MAX_INTRO，主页第 10 关开） */
+export const DAILY_UNLOCK = 6;
+/** 每天打每日的人里有这么多在 UTC 0 点刚换天就打了（0 点打开榜就有十几个人，其余一天里陆续出现） */
+export const EARLY_P = 0.45;
+/** 换批：改了这批人的生成规则（人数 / 分层 / 外观算法）要整批重来时加一（上线前可以：用户 12-08「上线前不考虑老存档」） */
+export const BOTS_V = '50b';   // 12-18 名字去掉长串 → 换批
 /** 三个榜上最多列几人 = 机器人只补到几人（12-14 用户：前 100 → 前 50，真人不够 50 时机器人只补到 50）；客户端 Daily.BOARD_N / Pvp.POWER_N / LV_N 同值 */
 export const BOARD_CAP = 50;
-export const BOT_POP = 420;            // 同时在玩的总人数目标：在玩的机器人 > BOT_POP − 活跃真人数 时，多出来的退场（真人多了机器人逐步减少）
+export const BOT_POP = 50;             // 同时在玩的总人数目标：在玩的机器人 > BOT_POP − 活跃真人数 时，多出来的退场（真人多了机器人逐步减少）
 
 const gauss = (r: () => number) => { let u = 0, v = 0; while (u === 0) u = r(); while (v === 0) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 export function pickW<T>(r: () => number, list: [T, number][]): T { const tot = list.reduce((s, x) => s + x[1], 0); let v = r() * tot; for (const [x, w] of list) { if ((v -= w) < 0) return x; } return list[list.length - 1][0]; }
@@ -57,9 +65,9 @@ export function simDay(p: BotProf, s: BotSt, day: number, steps: number | null, 
   const live = day >= p.born && !(p.quit && day >= p.quit);
   if (live) {
     const H = HABITS[p.habit], wkd = dow(day) === 0 || dow(day) === 6, first = n.best0 === 0;
-    const doLv = first || r() < H.pLv, doPvp = n.best0 >= PVP_UNLOCK && r() < (wkd ? H.pPvpWkd : H.pPvp), doDaily = !!steps && n.best0 >= PVP_UNLOCK && r() < H.pDaily;
+    const doLv = first || r() < H.pLv, doPvp = n.best0 >= PVP_UNLOCK && r() < (wkd ? H.pPvpWkd : H.pPvp), doDaily = !!steps && n.best0 >= DAILY_UNLOCK && r() < H.pDaily;
     if (doLv || doPvp || doDaily) {
-      n.t1 = sessionMs(r, day);
+      n.t1 = doDaily && r() < EARLY_P ? day * DAY_MS + Math.floor(r() * 600e3) : sessionMs(r, day);   // 12-18：每日榜换天后不能空着 → 一部分人一换天就打
       if (doLv && n.best0 < LV_CAP) {
         const g = first ? 3 + r() * 6 : p.rate * Math.exp(-n.best0 / 160) * (0.4 + 1.2 * r());   // 越往后越难、推得越慢；第一天新手关一口气打几关
         n.best1 = Math.min(LV_CAP, n.best0 + Math.floor(g + r()));
@@ -74,37 +82,60 @@ export function simDay(p: BotProf, s: BotSt, day: number, steps: number | null, 
         for (let i = 0; i < tries; i++) best = Math.min(best, steps! * p.spt * Math.exp(gauss(r) * 0.15));
         daily = { secs: Math.max(8, Math.round(best * 10) / 10), at: n.t1 };
       }
-      relook = r() < 1 / 28 && day - p.lookDay >= 14;                  // 偶尔换头像 / 框（隔几周一次）
+      relook = r() < 1 / 5 && day - p.lookDay >= 3;                    // 隔几天看一次：新拿到 / 新买的框换上，偶尔换头像（relook 算出来没变 = 不换）
     }
   }
   n.pw1 = powerAt(n.best1, dsum, n.r1, n.streak, n.lastPvp, day);
   return { st: n, daily, relook };
 }
 
-// ---------------- 外观 ----------------
+// ---------------- 外观（12-18 用户：按进度推算「他拿得到什么」再挑一个戴；开局就送灰猫 → 没有不戴框的人） ----------------
 const kindsOf = (P: Pools): [string, number][] => P.photo.length ? P.kindW : P.kindW.filter(([k]) => k !== 'photo').map(([k, w]) => [k, k === 'cartoon' ? w + (P.kindW.find(x => x[0] === 'photo')?.[1] || 0) : w]);   // 照片没补齐：份额给卡通（同 BotLook）
-export const RARE_LV = 8, LIVE_LV = 30;    // 稀有框要推到 8 关、动态框 30 关才可能有（跟进度解锁；新入坑的人先戴普通框，之后换外观时升级）
 function avOf(r: () => number, P: Pools, kind: string) { return kind === 'photo' ? pick(r, P.photo) : pick(r, pickW(r, P.cartoon.filter(c => c[0].length > 0))); }
-function frOf(r: () => number, P: Pools, tier: string, best: number) {
-  if (tier === 'live' && best < LIVE_LV) tier = best >= RARE_LV ? 'rare' : 'common';
-  if (tier === 'rare' && best < RARE_LV) tier = 'common';
-  return tier === 'none' ? 'none' : tier === 'common' ? pick(r, P.frCommon) : tier === 'live' && P.frLive.length ? pick(r, P.frLive) : pick(r, P.frRare.filter(f => !P.frLive.includes(f)));   // 稀有池去掉动态款（BotLook 原来稀有池含动态款但静态显示；这里动态款只在 live 档出，播动画）
+/** 星星收入模型（经营循环设计稿-外观定价.md「每关 25」+ 星星盆 + 每日看广告领星星）：粗估，只用来决定谁买得起什么 */
+export const STAR_PER_LV = 25, STAR_POT_DAY = 90, STAR_AD_DAY = 320;
+/** 整理关号 → 主页关号（同客户端 Shop.showSort：整理第 2、3、5、7、9… 关后各插一个营业关） */
+export const showOf = (n: number) => n <= 2 ? n : n + 1 + Math.floor((n - 2) / 2);
+/** 每人固定的性格（从档案 rk 取，不加表字段）：花钱 show 炫耀（攒钱直奔最贵的动态框）/ collect 收集（静态框挑几个买）/ save 省钱（几乎不买）；ads 看广告领星星；fav 少数人戴自己喜欢的旧款 */
+export function traitsOf(p: { rk: number }) {
+  const a = p.rk % 100, b = Math.floor(p.rk / 100) % 100, c = Math.floor(p.rk / 10000) % 100;
+  return { spend: a < 25 ? 'show' : a < 60 ? 'collect' : 'save', ads: b < 30, fav: c < 20, k: c };
 }
-/** 生成时的外观：比例照 BotLook（默认头像 20% 戴 plain 或无框；其余框 无 / 普通 / 稀有 / 动态 按 tierW），稀有 / 动态要有进度 */
-export function lookNew(r: () => number, P: Pools, best: number): { av: string; fr: string } {
-  const kind = pickW(r, kindsOf(P));
-  if (kind === 'default') return { av: pickW(r, P.def), fr: r() < 0.8 ? 'plain' : 'none' };
-  return { av: avOf(r, P, kind), fr: frOf(r, P, pickW(r, P.tierW), best) };
+const SPEND_SHARE: Record<string, number> = { show: 0.8, collect: 0.4, save: 0.1 };   // 星星里花在头像框上的份额（其余买装饰 / 头像）
+/** 这个人此刻拥有的框（id 列表）。best = 已过整理关，day = 今天，签到天数按「玩了几天 × 活跃度」估 */
+export function ownedFrames(p: BotProf, best: number, day: number, P: Pools): string[] {
+  const H = HABITS[p.habit], played = Math.max(0, day - p.born + 1) * Math.max(H.pLv, H.pDaily), T = traitsOf(p);
+  const own = P.frames.filter(f => f.src === 'start' || (f.src === 'ck' && played >= f.n) || (f.src === 'lv' && best >= f.n)).map(f => f.id);
+  let money = (STAR_PER_LV * showOf(best) + played * (STAR_POT_DAY + (T.ads ? STAR_AD_DAY : 0))) * SPEND_SHARE[T.spend];
+  const shop = P.frames.filter(f => f.src === 'shop').sort((a, b) => a.n - b.n);
+  const taste = (l: FrameSrc[]) => l.map((f, i) => ({ f, o: (i * 37 + T.k * 11) % 97 })).sort((a, b) => a.o - b.o).map(x => x.f);   // 每人自己的喜好顺序（不是人人都冲最贵那款）
+  const live = taste(shop.filter(f => f.live)), stat = taste(shop.filter(f => !f.live)).filter((_, i) => i % 5 !== T.k % 5);   // 静态款约 8 成合口味
+  const buy = (l: FrameSrc[]) => { for (const f of l) if (f.n <= money) { own.push(f.id); money -= f.n; } };
+  if (T.spend === 'show') { buy(live.slice(0, 1)); buy(live.slice(1, 2)); buy(stat.slice(0, 2)); }   // 炫耀：先攒最喜欢的那款动态，钱够再买第二款，零钱买两款静态
+  else buy(stat);   // 收集 / 省钱：只买静态，按口味买得起就买
+  return own;
 }
-export const tierOfFrame = (P: Pools, fr: string) => fr === 'none' ? 0 : P.frCommon.includes(fr) ? 1 : P.frLive.includes(fr) ? 3 : 2;
-/** 换外观：默认头像的人一半会第一次换成自己挑的；其他人换个头像，或框往上升一档（够进度才行） */
+/** 拥有的里面戴哪个：花星星买的最想戴（买就是为了给人看；买了动态的一定戴动态，静态的几款按口味）；白送的（签到 / 等级 / 宝箱）按各人口味挑，动态的稍占便宜；fav 的人戴固定一款自己喜欢的 */
+export function wearOf(p: BotProf, own: string[], P: Pools): string {
+  const T = traitsOf(p), like = (id: string) => { let h = p.rk >>> 0; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0; return h % 900; };
+  const val = (id: string) => { const f = P.frames.find(x => x.id === id)!; return f.src === 'shop' ? (f.live ? 4000 : 2000) + like(id) : f.src === 'start' ? 0 : (f.live ? 300 : 0) + like(id); };
+  const s = own.slice().sort((a, b) => val(b) - val(a));
+  const boughtLive = s.some(id => { const f = P.frames.find(x => x.id === id)!; return f.src === 'shop' && f.live; });   // 花大价钱买了动态框的人一定戴它
+  return T.fav && !boughtLive && s.length > 1 ? s[T.k % s.length] : s[0];
+}
+/** 生成时的外观：头像按种类比例抽；默认头像的人（没改过外观）戴开局送的灰猫，其余戴自己拥有里挑的那个 */
+export function lookNew(r: () => number, P: Pools, p: BotProf, best: number, day: number): { av: string; fr: string } {
+  const kind = r() < (best < 10 ? 0.6 : best < 60 ? 0.05 : 0) ? 'default' : pickW(r, kindsOf(P).filter(([k]) => k !== 'default'));   // 新人多半还没改头像；中段少数懒得改；打到 60 个整理关以上的都换过
+  if (kind === 'default') return { av: pickW(r, P.def), fr: 'plain' };
+  return { av: avOf(r, P, kind), fr: wearOf(p, ownedFrames(p, best, day, P), P) };
+}
+/** 换外观（每隔几天看一次）：默认头像的人过了第 10 关一半会第一次换头像；其余偶尔换头像；框 = 现在拥有里该戴的那个（新买 / 新拿到就换上） */
 export function relook(p: BotProf, best: number, P: Pools, day: number): { av: string; fr: string } {
   const r = prng(hash2(p.id * 31 + 5, day));
   const isDef = P.def.some(([a]) => a === p.av);
-  if (isDef) { if (r() < 0.5) return { av: p.av, fr: p.fr }; const k = pickW(r, kindsOf(P).filter(([k]) => k !== 'default')); return { av: avOf(r, P, k), fr: frOf(r, P, 'common', best) }; }
-  if (r() < 0.6) { const k = pickW(r, kindsOf(P).filter(([k]) => k !== 'default')); return { av: avOf(r, P, k), fr: p.fr }; }
-  const t = Math.min(3, tierOfFrame(P, p.fr) + (r() < 0.7 ? 1 : 0));
-  return { av: p.av, fr: frOf(r, P, ['none', 'common', 'rare', 'live'][t], best) };
+  if (isDef && (best < 10 || r() < 0.5)) return { av: p.av, fr: p.fr };
+  const av = isDef || r() < 0.15 ? avOf(r, P, pickW(r, kindsOf(P).filter(([k]) => k !== 'default'))) : p.av;
+  return { av, fr: wearOf(p, ownedFrames(p, best, day, P), P) };
 }
 
 // ---------------- 生成一批 ----------------
@@ -117,16 +148,16 @@ export function genBatch(o: { n: number; batch: number; startId: number; genDay:
     for (let g = 0; g < 50 && used.has(nf.name.toLowerCase()); g++) nf = o.nameFor(Math.floor(r() * 2 ** 31));
     used.add(nf.name.toLowerCase());
     const habit = pickW(r, habits), H = HABITS[habit];
-    const vet = r() < 0.75;                                                 // 3/4 已经玩了一阵（1–75 天），1/4 之后陆续「入坑」（1–90 天内）
-    const born = vet ? o.genDay - 1 - Math.floor(Math.pow(r(), 0.8) * 75) : o.genDay + 1 + Math.floor(r() * 90);
-    const quit = r() < 0.3 ? born + 5 + Math.floor(Math.exp(r() * Math.log(120))) : 0;   // 3 成玩一阵就流失（5–125 天后）
+    const t = i / o.n;                                                       // 12-18：50 人分层（全部在玩、不流失）：约 1/4 新人（刚玩 1–6 天）/ 4 成中段（10–35 天）/ 其余老玩家（40–100 天）
+    const born = o.genDay - 1 - (t < 0.24 ? Math.floor(r() * 6) : t < 0.64 ? 10 + Math.floor(r() * 26) : 40 + Math.floor(r() * 61));
+    const quit = 0;
     const spt = Math.min(3.6, Math.max(0.95, 1.75 * Math.exp(gauss(r) * 0.28)));   // 实力：每参考步秒数，中位 1.75（同旧每日机器人）
     const rate = H.rate[0] + (H.rate[1] - H.rate[0]) * r();
     const p: BotProf = { id, batch: o.batch, name: nf.name, face: nf.face, av: '', fr: '', habit, spt: Math.round(spt * 1000) / 1000, rate: Math.round(rate * 100) / 100, born, quit, rk: Math.floor(r() * 1e6), lookDay: Math.min(born, o.genDay) };
     let s: BotSt = { id, day: born - 1, best0: 0, at0: 0, best1: 0, t1: 0, r0: ELO0, r1: ELO0, wk0: 0, wk1: 0, pw0: 0, pw1: 0, streak: 0, lastPvp: -9, dsum: 0, tier: 0 };
     for (let d = born; d <= o.genDay - 1; d++) s = simDay(p, s, d, null, 0).st;   // 回放历史（只推关 / 对战；每日名次分从上线后开始累计）
     s = { ...s, day: o.genDay - 1 };   // 还没入坑的人也停在生成日前一天（到 born 那天才开始动）
-    const lk = lookNew(r, o.pools, s.best1); p.av = lk.av; p.fr = lk.fr;
+    const lk = lookNew(r, o.pools, p, s.best1, o.genDay - 1); p.av = lk.av; p.fr = lk.fr;
     profs.push(p); sts.push(s);
   }
   return { profs, sts };

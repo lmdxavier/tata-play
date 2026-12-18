@@ -7,7 +7,7 @@
 //   ③ DO 每次请求 CPU 上限 30 秒（Worker 免费层只有 10ms），生成 450 人（Node 实测约 30ms）放在 DO 里做才稳。
 // 规则（照旧）：同一个人同一天结果由 (id, 日期, 昨天状态) 决定（simDay），重跑结果一样；生成同一天 = 同一批（genBatch 确定性）。
 import type { BotProf, BotSt, Pools, Look } from './Bots.ts';
-import { simDay, relook, lookNew, retireIds, rankAll, effLv, effPw, genBatch, batchSig, BOT_N, BOARD_CAP } from './Bots.ts';
+import { simDay, relook, lookNew, retireIds, rankAll, effLv, effPw, genBatch, batchSig, BOT_N, BOARD_CAP, BOTS_V } from './Bots.ts';
 import { weekOf, tierOf, dailyPts, prng } from './Pvp.ts';
 
 /** DO 的 ctx.storage.sql（只用到 exec）；Node 测试用 node:sqlite 包一个同样的接口 */
@@ -45,12 +45,15 @@ export class BotStore {
   private putSt(s: BotSt) { this.sql.exec('INSERT OR REPLACE INTO hj_bot_st (' + ST_COLS.join(',') + ') VALUES (' + ST_COLS.map(() => '?').join(',') + ')', ...ST_COLS.map(k => s[k])); }
   /** 库里没有机器人 → 生成第一批（genDay = 今天 UTC；状态回放到 genDay − 1）。全程同步 + 事务：DO 单线程，不会并发生成两次；已有就什么都不做。返回生成了几人 */
   seed(genDay: number, now: number): number {
+    if (this.count() > 0 && this.meta('botsV') !== BOTS_V) {   // 12-18：换批（Bots.BOTS_V 变了）= 整批删掉重新生成（上线前，用户 12-08「不考虑老存档」）
+      this.tx(() => { for (const t of ['hj_bot', 'hj_bot_st', 'hj_bot_daily', 'hj_bot_dp', 'hj_bot_week', 'hj_bot_meta']) this.sql.exec('DELETE FROM ' + t); }); this.C = null;
+    }
     if (this.count() > 0) return 0;
     const { profs, sts } = genBatch({ n: BOT_N, batch: 1, startId: 1, genDay, pools: this.pools, nameFor: this.nameFor });
     this.tx(() => {
       for (const p of profs) this.sql.exec('INSERT INTO hj_bot (' + P_COLS.join(',') + ') VALUES (' + P_COLS.map(() => '?').join(',') + ')', ...P_COLS.map(k => p[k]));
       for (const s of sts) this.putSt(s);
-      this.setMeta('botDay', genDay - 1); this.setMeta('genDay', genDay); this.setMeta('genSig', batchSig(profs)); this.setMeta('genAt', now); this.setMeta('pools', JSON.stringify(this.pools)); this.setMeta('lookV', LOOK_V);
+      this.setMeta('botDay', genDay - 1); this.setMeta('genDay', genDay); this.setMeta('genSig', batchSig(profs)); this.setMeta('genAt', now); this.setMeta('pools', JSON.stringify(this.pools)); this.setMeta('lookV', LOOK_V); this.setMeta('botsV', BOTS_V);
     });
     this.C = null; return profs.length;
   }
@@ -61,7 +64,7 @@ export class BotStore {
     if (this.meta('lookV') === LOOK_V) return 0;
     const c = this.load(); if (!c) return 0;
     const ups = c.profs.map(p => {
-      const st = c.sts.get(p.id); const lk = lookNew(prng(p.id * 7919 + 1214), this.pools, st ? st.best0 : 0);
+      const st = c.sts.get(p.id); const lk = lookNew(prng(p.id * 7919 + 1214), this.pools, p, st ? st.best0 : 0, this.botDay());
       const isDef = this.pools.def.some(([a]) => a === lk.av);
       return { id: p.id, av: lk.av, fr: isDef ? lk.fr : p.fr };
     });
