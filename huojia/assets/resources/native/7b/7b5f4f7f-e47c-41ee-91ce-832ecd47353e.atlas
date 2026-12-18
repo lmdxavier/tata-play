@@ -1,0 +1,75 @@
+frame_0311.png
+size: 328,453
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+fur
+  rotate: false
+  xy: 3, 3
+  size: 322, 309
+  orig: 322, 309
+  offset: 0, 0
+  index: -1
+rightTuft
+  rotate: false
+  xy: 3, 3
+  size: 322, 309
+  orig: 322, 309
+  offset: 0, 0
+  index: -1
+leftTuft
+  rotate: false
+  xy: 3, 3
+  size: 322, 309
+  orig: 322, 309
+  offset: 0, 0
+  index: -1
+pendant
+  rotate: false
+  xy: 116, 315
+  size: 45, 71
+  orig: 45, 71
+  offset: 0, 0
+  index: -1
+crescent
+  rotate: false
+  xy: 3, 315
+  size: 110, 113
+  orig: 110, 113
+  offset: 0, 0
+  index: -1
+tail
+  rotate: false
+  xy: 294, 315
+  size: 26, 51
+  orig: 26, 51
+  offset: 0, 0
+  index: -1
+forebody
+  rotate: false
+  xy: 164, 315
+  size: 127, 68
+  orig: 127, 68
+  offset: 0, 0
+  index: -1
+kitten
+  rotate: false
+  xy: 164, 315
+  size: 127, 68
+  orig: 127, 68
+  offset: 0, 0
+  index: -1
+watch
+  rotate: false
+  xy: 3, 431
+  size: 24, 19
+  orig: 24, 19
+  offset: 0, 0
+  index: -1
+glimpse
+  rotate: false
+  xy: 3, 431
+  size: 24, 19
+  orig: 24, 19
+  offset: 0, 0
+  index: -1

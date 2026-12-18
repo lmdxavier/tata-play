@@ -1,0 +1,68 @@
+frame_0303.png
+size: 218,540
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+scene
+  rotate: false
+  xy: 3, 3
+  size: 212, 293
+  orig: 212, 293
+  offset: 0, 0
+  index: -1
+charm
+  rotate: false
+  xy: 118, 299
+  size: 94, 102
+  orig: 94, 102
+  offset: 0, 0
+  index: -1
+tail
+  rotate: false
+  xy: 3, 299
+  size: 112, 146
+  orig: 112, 146
+  offset: 0, 0
+  index: -1
+silk
+  rotate: false
+  xy: 164, 448
+  size: 46, 24
+  orig: 46, 24
+  offset: 0, 0
+  index: -1
+animal
+  rotate: false
+  xy: 3, 448
+  size: 118, 66
+  orig: 118, 66
+  offset: 0, 0
+  index: -1
+paw
+  rotate: false
+  xy: 124, 448
+  size: 37, 28
+  orig: 37, 28
+  offset: 0, 0
+  index: -1
+driftA
+  rotate: false
+  xy: 29, 517
+  size: 18, 15
+  orig: 18, 15
+  offset: 0, 0
+  index: -1
+driftB
+  rotate: false
+  xy: 50, 517
+  size: 19, 12
+  orig: 19, 12
+  offset: 0, 0
+  index: -1
+petal
+  rotate: false
+  xy: 3, 517
+  size: 23, 20
+  orig: 23, 20
+  offset: 0, 0
+  index: -1

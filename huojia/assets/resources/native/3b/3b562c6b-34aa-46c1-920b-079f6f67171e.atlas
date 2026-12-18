@@ -1,0 +1,89 @@
+frame_0307.png
+size: 302,581
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+lapis
+  rotate: false
+  xy: 3, 3
+  size: 296, 308
+  orig: 296, 308
+  offset: 0, 0
+  index: -1
+moon
+  rotate: false
+  xy: 223, 314
+  size: 52, 54
+  orig: 52, 54
+  offset: 0, 0
+  index: -1
+west
+  rotate: false
+  xy: 3, 393
+  size: 116, 50
+  orig: 116, 50
+  offset: 0, 0
+  index: -1
+east
+  rotate: false
+  xy: 184, 493
+  size: 99, 41
+  orig: 99, 41
+  offset: 0, 0
+  index: -1
+bloom
+  rotate: false
+  xy: 3, 538
+  size: 78, 40
+  orig: 78, 40
+  offset: 0, 0
+  index: -1
+ripples
+  rotate: false
+  xy: 3, 446
+  size: 258, 44
+  orig: 258, 44
+  offset: 0, 0
+  index: -1
+mirror
+  rotate: false
+  xy: 3, 314
+  size: 217, 76
+  orig: 217, 76
+  offset: 0, 0
+  index: -1
+gleam
+  rotate: false
+  xy: 3, 493
+  size: 178, 42
+  orig: 178, 42
+  offset: 0, 0
+  index: -1
+halo
+  rotate: false
+  xy: 84, 538
+  size: 40, 40
+  orig: 40, 40
+  offset: 0, 0
+  index: -1
+seed
+  rotate: false
+  xy: 203, 538
+  size: 4, 4
+  orig: 4, 4
+  offset: 0, 0
+  index: -1
+star
+  rotate: false
+  xy: 194, 538
+  size: 6, 7
+  orig: 6, 7
+  offset: 0, 0
+  index: -1
+pad
+  rotate: false
+  xy: 127, 538
+  size: 64, 25
+  orig: 64, 25
+  offset: 0, 0
+  index: -1

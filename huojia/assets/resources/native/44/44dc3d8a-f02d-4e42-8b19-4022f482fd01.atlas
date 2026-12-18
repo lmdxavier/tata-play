@@ -1,0 +1,12 @@
+frame_0301.png
+size: 282,282
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+art
+  rotate: false
+  xy: 3, 3
+  size: 276, 276
+  orig: 276, 276
+  offset: 0, 0
+  index: -1

@@ -1,0 +1,47 @@
+frame_0305.png
+size: 376,372
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+rim
+  rotate: false
+  xy: 3, 3
+  size: 370, 328
+  orig: 370, 328
+  offset: 0, 0
+  index: -1
+iris
+  rotate: false
+  xy: 91, 334
+  size: 13, 16
+  orig: 13, 16
+  offset: 0, 0
+  index: -1
+rose
+  rotate: false
+  xy: 41, 334
+  size: 20, 21
+  orig: 20, 21
+  offset: 0, 0
+  index: -1
+pearl
+  rotate: false
+  xy: 64, 334
+  size: 24, 17
+  orig: 24, 17
+  offset: 0, 0
+  index: -1
+blush
+  rotate: false
+  xy: 107, 334
+  size: 20, 14
+  orig: 20, 14
+  offset: 0, 0
+  index: -1
+reflection
+  rotate: false
+  xy: 3, 334
+  size: 35, 35
+  orig: 35, 35
+  offset: 0, 0
+  index: -1

@@ -1,0 +1,68 @@
+frame_0310.png
+size: 271,493
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+branch
+  rotate: false
+  xy: 3, 3
+  size: 265, 274
+  orig: 265, 274
+  offset: 0, 0
+  index: -1
+deer
+  rotate: false
+  xy: 3, 280
+  size: 144, 147
+  orig: 144, 147
+  offset: 0, 0
+  index: -1
+twig
+  rotate: false
+  xy: 3, 430
+  size: 63, 60
+  orig: 63, 60
+  offset: 0, 0
+  index: -1
+petal
+  rotate: false
+  xy: 69, 430
+  size: 23, 23
+  orig: 23, 23
+  offset: 0, 0
+  index: -1
+drift
+  rotate: false
+  xy: 95, 430
+  size: 19, 18
+  orig: 19, 18
+  offset: 0, 0
+  index: -1
+glow
+  rotate: false
+  xy: 117, 430
+  size: 12, 12
+  orig: 12, 12
+  offset: 0, 0
+  index: -1
+bright
+  rotate: false
+  xy: 132, 430
+  size: 7, 8
+  orig: 7, 8
+  offset: 0, 0
+  index: -1
+grin
+  rotate: false
+  xy: 142, 430
+  size: 9, 5
+  orig: 9, 5
+  offset: 0, 0
+  index: -1
+gold
+  rotate: false
+  xy: 150, 280
+  size: 94, 102
+  orig: 94, 102
+  offset: 0, 0
+  index: -1

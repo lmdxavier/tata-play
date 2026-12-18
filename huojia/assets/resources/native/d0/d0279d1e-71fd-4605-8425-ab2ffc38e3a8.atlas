@@ -1,0 +1,75 @@
+frame_0304.png
+size: 269,435
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+sea
+  rotate: false
+  xy: 3, 3
+  size: 263, 263
+  orig: 263, 263
+  offset: 0, 0
+  index: -1
+basalt
+  rotate: false
+  xy: 130, 346
+  size: 65, 47
+  orig: 65, 47
+  offset: 0, 0
+  index: -1
+coral
+  rotate: false
+  xy: 3, 346
+  size: 71, 48
+  orig: 71, 48
+  offset: 0, 0
+  index: -1
+fan
+  rotate: false
+  xy: 3, 397
+  size: 43, 35
+  orig: 43, 35
+  offset: 0, 0
+  index: -1
+crab
+  rotate: false
+  xy: 198, 346
+  size: 68, 45
+  orig: 68, 45
+  offset: 0, 0
+  index: -1
+print
+  rotate: false
+  xy: 96, 397
+  size: 10, 7
+  orig: 10, 7
+  offset: 0, 0
+  index: -1
+frame_0151_h
+  rotate: false
+  xy: 3, 269
+  size: 223, 74
+  orig: 223, 74
+  offset: 0, 0
+  index: -1
+frame_0151_g
+  rotate: false
+  xy: 75, 397
+  size: 18, 20
+  orig: 18, 20
+  offset: 0, 0
+  index: -1
+frame_0151_c
+  rotate: false
+  xy: 77, 346
+  size: 50, 48
+  orig: 50, 48
+  offset: 0, 0
+  index: -1
+xingxing
+  rotate: false
+  xy: 49, 397
+  size: 23, 26
+  orig: 23, 26
+  offset: 0, 0
+  index: -1

@@ -1,0 +1,61 @@
+frame_0308.png
+size: 328,491
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+kuang
+  rotate: false
+  xy: 3, 3
+  size: 306, 277
+  orig: 306, 277
+  offset: 0, 0
+  index: -1
+left
+  rotate: false
+  xy: 3, 390
+  size: 104, 83
+  orig: 104, 83
+  offset: 0, 0
+  index: -1
+right
+  rotate: false
+  xy: 110, 390
+  size: 104, 83
+  orig: 104, 83
+  offset: 0, 0
+  index: -1
+03
+  rotate: false
+  xy: 163, 283
+  size: 129, 95
+  orig: 129, 95
+  offset: 0, 0
+  index: -1
+04
+  rotate: false
+  xy: 106, 283
+  size: 54, 98
+  orig: 54, 98
+  offset: 0, 0
+  index: -1
+02
+  rotate: false
+  xy: 217, 390
+  size: 108, 59
+  orig: 108, 59
+  offset: 0, 0
+  index: -1
+05
+  rotate: false
+  xy: 3, 283
+  size: 100, 104
+  orig: 100, 104
+  offset: 0, 0
+  index: -1
+01
+  rotate: false
+  xy: 3, 476
+  size: 11, 12
+  orig: 11, 12
+  offset: 0, 0
+  index: -1

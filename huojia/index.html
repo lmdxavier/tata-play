@@ -36,7 +36,7 @@
 
   <link rel="stylesheet" type="text/css" href="style.css"/>
 
-<style id="hj-shell">html,body{margin:0!important;width:100%;height:100%;overflow:hidden;background:#f6d9b8!important;touch-action:none;-webkit-user-select:none;user-select:none}#GameDiv,#Cocos3dGameContainer,#GameCanvas{width:100%!important;height:100%!important}</style><script>window.__BUILD="v41"</script><script id="hj-plat" data-plat="crazygames">/* 平台启动适配 · CrazyGames（polish_build.py 构建时整段插进 index.html 的 <head>；换平台 = 换掉这个文件，见 docs\平台适配.md「平台适配清单」）
+<style id="hj-shell">html,body{margin:0!important;width:100%;height:100%;overflow:hidden;background:#f6d9b8!important;touch-action:none;-webkit-user-select:none;user-select:none}#GameDiv,#Cocos3dGameContainer,#GameCanvas{width:100%!important;height:100%!important}</style><script>window.__BUILD="v57"</script><script id="hj-plat" data-plat="crazygames">/* 平台启动适配 · CrazyGames（polish_build.py 构建时整段插进 index.html 的 <head>；换平台 = 换掉这个文件，见 docs\平台适配.md「平台适配清单」）
  * 接口（所有平台的 *_boot.js 都要满足）：
  *   - 只在本平台生效（别的网站什么都不做，tata-play / 本地照常跑 localStorage）；
  *   - 设 window.__platBoot = Promise（总是 resolve，不 reject）：index.html 等它完成才 System.import 游戏；
@@ -46,6 +46,8 @@
  *      启动时以平台存档为准——清掉本机 hj_ 开头的键，再按键名清单 hj__keys 从 SDK.data 填回 localStorage；
  *      之后 localStorage.setItem / removeItem 写 hj_ 键时同步写 SDK.data（埋点 hj_tk_ 只留本机，不进平台存档）。
  *      游戏代码照旧读写 localStorage，不用改。
+ *      游戏自己要刷新页面时（改语言 / 重置进度，Plat.reload）先调 window.__platHand()：把本机这一刻的存档整份留一张「交接条」hjboot_hand，
+ *      刷新后 5 分钟内以交接条为准、并补写回平台。为什么：平台存云端有延迟，改完马上刷新，平台回的还是旧存档，会把刚改的盖掉（2026-12-15）。
  *   3. 初始化超过 8 秒就先开游戏、不接管存档（不在游戏中途用平台存档覆盖本机）。
  */
 (function () {
@@ -71,6 +73,12 @@
             var keys = []; try { keys = JSON.parse(D.getItem(IDX) || '[]') || []; } catch (e) { keys = []; }
             var vals = {}, i, k;
             for (i = 0; i < keys.length; i++) { var v = D.getItem(keys[i]); if (v !== null && v !== undefined) vals[keys[i]] = String(v); }
+            /* 交接条：游戏自己触发的刷新，以刷新前那一刻的本机存档为准 */
+            var HK = 'hjboot_hand', hand = null, plat = vals;
+            try { hand = JSON.parse(ls.getItem(HK) || 'null'); } catch (e) { hand = null; }
+            try { rm.call(ls, HK); } catch (e) { }
+            if (hand && hand.v && Math.abs(Date.now() - hand.t) < 300000) vals = hand.v; else hand = null;
+            w.__platHand = function () { var v = {}, j, q; for (j = 0; j < ls.length; j++) { q = ls.key(j); if (mine(q)) v[q] = ls.getItem(q); } set.call(ls, HK, JSON.stringify({ t: Date.now(), v: v })); };
             var old = [];
             for (i = 0; i < ls.length; i++) { k = ls.key(i); if (mine(k)) old.push(k); }
             for (i = 0; i < old.length; i++) rm.call(ls, old[i]);
@@ -81,6 +89,7 @@
             var saveIdx = function () { D.setItem(IDX, JSON.stringify(Object.keys(idx))); };
             P.setItem = function (k, v) { set.call(this, k, v); if (this === ls && mine(k)) fwd(function () { D.setItem(k, String(v)); if (!idx[k]) { idx[k] = 1; saveIdx(); } }); };
             P.removeItem = function (k) { rm.call(this, k); if (this === ls && mine(k)) fwd(function () { D.removeItem(k); if (idx[k]) { delete idx[k]; saveIdx(); } }); };
+            if (hand) fwd(function () { var q; for (q in vals) if (plat[q] !== vals[q]) D.setItem(q, vals[q]); for (q in plat) if (!(q in vals)) D.removeItem(q); saveIdx(); });
             w.__platData = 'crazygames';
           }
         } catch (e) { }
