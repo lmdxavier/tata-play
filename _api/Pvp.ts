@@ -30,25 +30,14 @@ export const weekFrac = (ms: number) => Math.min(1, Math.max(0, (ms / 864e5 - we
 // ---- 战力 ----
 /** 每日一图名次分：第 1 名 50 / 前 3 名 40 / 前 10 名 30 / 前 30% 20 / 参加 10 */
 export const dailyPts = (rank: number, total: number) => rank === 1 ? 50 : rank <= 3 ? 40 : rank <= 10 ? 30 : rank <= Math.ceil(total * 0.3) ? 20 : 10;
-/** 连续挑战加成（%）：连续每天至少打 1 场 → 每天 +2%，最多 +10%；streak = 截至今天连续的天数（昨天打了今天还没打也算，断一天清零） */
-export const streakBonus = (streak: number) => Math.min(10, 2 * Math.max(0, streak));
-export const liveStreak = (streak: number, lastDay: number, today: number) => lastDay >= today - 1 ? streak : 0;
-/** 打完一场后的连续天数（多人与排行.md【定】用户 21:02）：只有打完的一场（清空 / 时间到）才算这天打过；中途退出 / 超时没交 / 校验没过 = counted false → 不变 */
-export function nextStreak(streak: number, lastDay: number, today: number, counted: boolean): { streak: number; lastDay: number } {
-  if (!counted) return { streak, lastDay };
-  return { streak: lastDay === today ? streak : lastDay === today - 1 ? streak + 1 : 1, lastDay: today };
-}
-export function powerOf(best: number, dsum: number, rating: number, streak: number) {
-  return Math.round((Math.max(0, best) * 10 + Math.min(DAILY_PTS_MAX, dsum) + rating) * (1 + streakBonus(streak) / 100));
-}
-export interface PowerParts { lv: number; daily: number; rating: number; bonus: number; power: number }
-export const powerParts = (best: number, dsum: number, rating: number, streak: number): PowerParts =>
-  ({ lv: Math.max(0, best) * 10, daily: Math.min(DAILY_PTS_MAX, dsum), rating, bonus: streakBonus(streak), power: powerOf(best, dsum, rating, streak) });
+/** 本场加多少战力（用户 12-18：战力 = 本周对战赢来的分，只加不减；每周一从 0 开始）：赢 = 打这个对手赢的 Elo 值（打强的加得多），平 / 输 = 0；被挑战不影响战力。
+ *  隐藏实力分 rating 照旧 Elo 有加有减，只用来配对手、不显示。原来的连续挑战加成（每天 +2%、断一天清零）删掉（用户 12-18：等于惩罚不来的玩家） */
+export const gainOf = (score: number, win: number) => score === 1 ? Math.max(1, win) : 0;
 
-// ---- 周结算：金币 + 段位（我定，2026-11-27） ----
+// ---- 周结算：星星 + 段位（我定，2026-11-27；发的是星星 claimStars） ----
 export type Tier = 0 | 1 | 2 | 3;   // 0 铜牌 / 1 银牌 / 2 金牌 / 3 王冠
 export const tierOf = (rank: number, total: number): Tier => rank <= 3 ? 3 : rank <= Math.ceil(total * 0.1) ? 2 : rank <= Math.ceil(total * 0.4) ? 1 : 0;
-export const weekCoins = (rank: number, total: number) => rank === 1 ? 500 : rank <= 3 ? 300 : rank <= Math.ceil(total * 0.1) ? 200 : rank <= Math.ceil(total * 0.4) ? 100 : 50;
+export const weekStars = (rank: number, total: number) => rank === 1 ? 500 : rank <= 3 ? 300 : rank <= Math.ceil(total * 0.1) ? 200 : rank <= Math.ceil(total * 0.4) ? 100 : 50;
 export const TIER_ICON = ['ic_medal_b', 'ic_medal_s', 'ic_medal_g', 'ic_crown'];
 export const TIER_NAME: [string, string][] = [['铜牌', 'Bronze'], ['银牌', 'Silver'], ['金牌', 'Gold'], ['王冠', 'Crown']];
 /** 结算后对战分往 1000 拉回一半 */
@@ -60,9 +49,8 @@ export function powerBots(week: number, realOthers: number, ms: number | null): 
   const r = prng(hash2(week, 77001)); const out: PBot[] = [];
   const frac = ms === null ? 1 : weekFrac(ms);
   for (let i = 0; i < POWER_BOTS; i++) {
-    const best = Math.round(14 + 150 * Math.pow(r(), 1.7)), rating = Math.round(ELO0 + gauss(r) * 110), dsum = Math.round(r() * r() * 300), st = Math.floor(r() * 6);
-    const full = powerOf(best, dsum, rating, st);
-    out.push({ seed: hash2(week, 91000 + i), power: Math.round(full * (0.86 + 0.14 * frac)) });
+    const full = Math.round(420 * Math.pow(r(), 1.4));   /* 一周打满赢来的战力（赢一场约 +16） */
+    out.push({ seed: hash2(week, 91000 + i), power: Math.round(full * frac) });
   }
   out.sort((a, b) => b.power - a.power);
   return out.slice(0, Math.max(0, POWER_BOTS - realOthers));
@@ -85,9 +73,9 @@ export function targets(me: number, r: () => number) {
 export const RANGES: [number, number][] = [[-260, -60], [-60, 60], [60, 260]];
 
 export interface Offer { key: string; id: string; name: string; face: number; av?: string; fr?: string; rating: number; power: number; n: number; secs: number; win: number; lose: number; bot: boolean; state: '' | 'go' | 'win' | 'lose'; at: number; delta?: number }
-export interface League { rating: number; best: number; power: number; parts: PowerParts; streak: number; today: number; refreshLeft: number; offers: Offer[];
+export interface League { rating: number; best: number; power: number; today: number; refreshLeft: number; offers: Offer[];
   board: { top: { name: string; face: number; power: number; you?: boolean; tier?: number }[]; total: number; ahead: number; me: number; youIn?: boolean; mg?: MgPower };
-  defense: { n: number; delta: number } | null; settle: { week: number; rank: number; total: number; coins: number; tier: number } | null; tier: number; day: number }
+  settle: { week: number; rank: number; total: number; stars: number; tier: number } | null; tier: number; day: number }
 /** 战力榜列几名（用户 2026-11-29 02:33 能滑动；12-14 改前 50）；服务器 worker.ts 也传前 50 */
 export const POWER_N = 50;
 /** 服务器合并好的榜（机器人 = 服务器上固定的一批玩家，docs\多人与排行.md【定】12-01 21:50；合并在服务器 server/Bots.ts merge*Srv）：

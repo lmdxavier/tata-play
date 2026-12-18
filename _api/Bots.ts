@@ -5,7 +5,7 @@
 //    档案（名字 / 头像 / 习惯 / 实力 / 何时开始玩 / 何时流失）只在库里；状态每天在昨天的基础上往前走一天（simDay），不从种子重算。
 //  - 每人每天最多一个「上线时段」t1（UTC 毫秒）：这一刻起，他今天的推关、对战、每日挑战成绩一起出现在榜上（看着像有人陆续在玩）。
 //  - 三个榜（关卡进度 / 本周战力 / 今日每日挑战）都在服务器合并（merge*Srv），客户端只显示。
-import { prng, hash2, eloDelta, expectOf, pullBack, powerOf, liveStreak, nextStreak, weekOf, ELO0, PVP_UNLOCK } from './Pvp.ts';
+import { prng, hash2, eloDelta, expectOf, pullBack, gainOf, weekOf, ELO0, PVP_UNLOCK } from './Pvp.ts';
 
 export type Habit = 'daily' | 'allround' | 'pusher' | 'weekend' | 'casual';
 /** 档案（hj_bot 表一行）：生成后不随代码变；av / fr 隔几周会被定时任务换（relook），quit 会被「真人多了退场」改 */
@@ -32,7 +32,7 @@ export const DAILY_UNLOCK = 6;
 /** 每天打每日的人里有这么多在 UTC 0 点刚换天就打了（0 点打开榜就有十几个人，其余一天里陆续出现） */
 export const EARLY_P = 0.45;
 /** 换批：改了这批人的生成规则（人数 / 分层 / 外观算法）要整批重来时加一（上线前可以：用户 12-08「上线前不考虑老存档」） */
-export const BOTS_V = '50b';   // 12-18 名字去掉长串 → 换批
+export const BOTS_V = '50c';   // 12-18 名字去掉长串 → 换批；12-18 战力改成本周赢来的分（只加不减）→ 再换批
 /** 三个榜上最多列几人 = 机器人只补到几人（12-14 用户：前 100 → 前 50，真人不够 50 时机器人只补到 50）；客户端 Daily.BOARD_N / Pvp.POWER_N / LV_N 同值 */
 export const BOARD_CAP = 50;
 export const BOT_POP = 50;             // 同时在玩的总人数目标：在玩的机器人 > BOT_POP − 活跃真人数 时，多出来的退场（真人多了机器人逐步减少）
@@ -49,7 +49,6 @@ function sessionMs(r: () => number, day: number) {
   const hh = ((h % 24) + 24) % 24;
   return Math.floor(day * DAY_MS + hh * 3600e3);
 }
-export const powerAt = (best: number, dsum: number, rating: number, streak: number, lastPvp: number, day: number) => powerOf(best, dsum, rating, liveStreak(streak, lastPvp, day));
 
 /** 往前走一天：s = 昨天的状态（day = 昨天），返回今天的状态 + 今天的每日挑战成绩（打了的话）+ 要不要换外观。
  *  steps = 今天每日一图的参考步数（null = 不算每日，例如生成时回放历史）；dsum = 截至今天的近 7 天每日名次分（定时任务从 hj_bot_dp 算好传进来）。
@@ -60,7 +59,7 @@ export function simDay(p: BotProf, s: BotSt, day: number, steps: number | null, 
   const n: BotSt = { ...s, day, best0: s.best1, at0: reached ? s.t1 : s.at0, r0: s.r1, wk0: s.wk1, t1: 0, dsum };
   if (weekOf(day) !== weekOf(day - 1)) n.r0 = pullBack(n.r0);          // 换周：对战分往 1000 拉回一半（和真人 settleWeek 一样）
   n.best1 = n.best0; n.r1 = n.r0; n.wk1 = n.wk0;
-  n.pw0 = powerAt(n.best0, dsum, n.r0, s.streak, s.lastPvp, day);
+  n.pw0 = s.wk1 === weekOf(day) ? s.pw1 : 0; n.pw1 = n.pw0;   /* 12-18：pw = 本周对战赢来的战力（和真人同一算法 gainOf），换周从 0 开始 */
   let daily: { secs: number; at: number } | null = null, relook = false;
   const live = day >= p.born && !(p.quit && day >= p.quit);
   if (live) {
@@ -74,8 +73,9 @@ export function simDay(p: BotProf, s: BotSt, day: number, steps: number | null, 
       }
       if (doPvp) {
         const mu = muOf(p.spt), k = 1 + Math.floor(r() * r() * 5);
-        for (let i = 0; i < k; i++) { const opp = n.r1 + gauss(r) * 100, sc = r() < expectOf(mu, opp) ? 1 : 0; n.r1 = Math.max(100, n.r1 + eloDelta(n.r1, opp, sc)); }
-        n.wk1 = weekOf(day); const ns = nextStreak(s.streak, s.lastPvp, day, true); n.streak = ns.streak; n.lastPvp = ns.lastDay;
+        let pw = n.pw0;
+        for (let i = 0; i < k; i++) { const opp = n.r1 + gauss(r) * 100, sc = r() < expectOf(mu, opp) ? 1 : 0; pw += gainOf(sc, eloDelta(n.r1, opp, 1)); n.r1 = Math.max(100, n.r1 + eloDelta(n.r1, opp, sc)); }
+        n.wk1 = weekOf(day); n.pw1 = pw; n.lastPvp = day;
       }
       if (doDaily) {
         const tries = 1 + Math.floor(r() * 3); let best = 1e9;
@@ -85,7 +85,6 @@ export function simDay(p: BotProf, s: BotSt, day: number, steps: number | null, 
       relook = r() < 1 / 5 && day - p.lookDay >= 3;                    // 隔几天看一次：新拿到 / 新买的框换上，偶尔换头像（relook 算出来没变 = 不换）
     }
   }
-  n.pw1 = powerAt(n.best1, dsum, n.r1, n.streak, n.lastPvp, day);
   return { st: n, daily, relook };
 }
 

@@ -17,7 +17,8 @@ const TL_INTRO = {lock: 3, shape: 5, column: 7, ice: 9, hourglass: 10, gift: 13,
 // v13 传送带（docs\设计.md「传送带」）：belt = 盘子在带子上的序号（0..BELT_N-1），每盘一层 3 个位，和普通格一样拿 / 放 / 调换 / 凑 3 个消；
 //   转出屏幕的盘子 closed（拿不到也放不上，游戏按时间设，推演按「每步 BELT_SPM 秒」设）；盘子拿空 / 消空 = gone（从带子上掉下去，不再能放）。
 export const SLOTS = 3;
-export const ING = 200;          // v16：食材种类号起点（Shop.ING_BASE），≥ 这个数的 3 个一样也不消
+export const ING = 200;
+export const DISH_K = 300;       // 12-02 做菜系统设计稿 §2：成品菜也能放回货架，种类号 = DISH_K + 菜下标（图 d<下标>）；≥ ING 都不消          // v16：食材种类号起点（Shop.ING_BASE），≥ 这个数的 3 个一样也不消
 export const KEY = 100;          // 钥匙商品的种类号（画成钥匙）
 export const BOMB_LOCK = 3;      // 锁格炸弹爆了：所在格上锁链，再消 3 组解开
 export const BOMB_SEC = 15;      // 扣时炸弹爆了：扣 15 秒
@@ -104,12 +105,12 @@ export function adjacency(pos: number[][] | undefined, n: number): number[][] {
 
 export class Board {
   cells: Cell[]; pos?: number[][]; adj: number[][]; closed: boolean[]; team = false;   // team：合作推演用（锁链按两人一共消的组数算）
-  quad = new Set<number>(); moves = 0; boomed = false; beltSim = false;   // beltSim：推演用，带子按步数转
+  quad = new Set<number>(); moves = 0; boomed = false; beltSim = false; autoGift = false;   // beltSim：推演用，带子按步数转；autoGift：真对局开礼盒自动拆（giftStuck）
   constructor(cells: Cell[], pos?: number[][]) {
     this.cells = cells.map(copyCell); this.pos = pos; this.adj = adjacency(pos, cells.length); this.closed = cells.map(() => false);
     for (const c of this.cells) if (c.quad) for (const k of c.quad) this.quad.add(k);
   }
-  clone() { const b = new Board(this.cells, this.pos); b.closed = this.closed.slice(); b.team = this.team; b.moves = this.moves; b.boomed = this.boomed; b.beltSim = this.beltSim; return b; }
+  clone() { const b = new Board(this.cells, this.pos); b.closed = this.closed.slice(); b.team = this.team; b.moves = this.moves; b.boomed = this.boomed; b.beltSim = this.beltSim; b.autoGift = this.autoGift; return b; }
   front(c: number) { return this.cells[c].layers[0]; }
   cap(c: number) { return this.cells[c].cap || 3; }
   /** 不能拿也不能放：锁链没解 / 玻璃没碎 / 卷帘门关着 */
@@ -203,6 +204,19 @@ export class Board {
       if (fresh.some(e => e.kind === KEY)) this.cells.forEach((cell, c) => { if (cell.glass) { cell.glass = false; ev.push({ t: 'glass', c }); touched.add(c); } });
       for (const t of touched) this.settle(t, ev);
     }
+    if (this.autoGift) this.giftStuck(ev);
+  }
+  /** 礼盒自动拆（docs\设计-关卡机制.md 礼盒「自动拆」，用户 12-18）：礼盒以外的商品最多还能消的组数 < 礼盒还差的数 → 永远等不到相邻消除，直接拆（飞光从下方来，同最后一下）。
+   *  只在真对局开（autoGift）；生成 / 求解器不开，关卡表不变 */
+  giftStuck(ev: Ev[]) {
+    const n = new Map<number, number>();
+    for (const x of this.cells) x.layers.forEach((l, li) => l.forEach((k, s) => { if (k >= 0 && k !== KEY && !(x.gift && x.gift[li] && x.gift[li][s] > 0)) n.set(k, (n.get(k) || 0) + 1); }));
+    let can = 0; for (const v of n.values()) can += Math.floor(v / 3);
+    const opened: number[] = [];
+    this.cells.forEach((x, c) => { if (this.locked(c)) return; const G = x.gift![0];
+      for (let s = 0; s < G.length; s++) if (G[s] > 0 && G[s] > can && x.layers[0][s] >= 0) { G[s] = 0; ev.push({ t: 'gift', c, s, kind: x.layers[0][s] }); opened.push(c); } });
+    if (!opened.length) return;
+    const i0 = ev.length; for (const c of opened) this.settle(c, ev); this.cascade(ev, i0);
   }
   /** 每走一步：前排炸弹 -1（锁着的格不减）、翻面货架倒数，到 0 翻面（翻过来刚好凑齐也消） */
   tick(ev: Ev[]) {
@@ -247,6 +261,11 @@ export class Board {
   unlock(c: number) { this.cells[c].lock = 0; }
   // ---------------- 合作模式（v7）：送货 / 收货 ----------------
   /** 合作：把我的 (fc,fs) 送到对方 tc 格的 ts 空位（只能放空位，不能调换）。我这边：拿走后顶上来 / 连带照算；对方那格不在这里消（由对方的手机收货时算） */
+  /** 营业关：从案板拿回货架的东西放进 (c,s)（只放空位，不调换；食材 / 成品都不消） */
+  put(c: number, s: number, kind: number): Ev[] | null {
+    if (this.locked(c) || this.slotsOf(c).indexOf(s) < 0 || this.front(c)[s] >= 0) return null;
+    this.front(c)[s] = kind; const ev: Ev[] = []; this.settle(c, ev); return ev;
+  }
   give(fc: number, fs: number, tc: number, ts: number): Ev[] | null {
     const A = this.cells[fc], B = this.cells[tc];
     if (A.side === undefined || B.side === undefined || A.side === B.side || this.locked(fc) || this.locked(tc)) return null;
@@ -284,18 +303,26 @@ export class Board {
     return m;
   }
   /** 从没锁的格里拿走 count 个 kind（前排优先），带走它身上的冰 / 礼盒 / 炸弹；后层拿空就去掉；返回位置 [格, 层, 位] 和事件 */
-  private take(kind: number, count: number): { picks: [number, number, number][]; ev: Ev[] } {
-    const picks: [number, number, number][] = [];
-    for (let li = 0; li < 9 && picks.length < count; li++)
-      for (let c = 0; c < this.cells.length && picks.length < count; c++) {
-        if (this.locked(c)) continue;
-        const l = this.cells[c].layers[li]; if (!l) continue;
-        for (let s = 0; s < l.length && picks.length < count; s++) if (l[s] === kind) picks.push([c, li, s]);
-      }
+  countAll(kind: number) { let n = 0; for (const c of this.cells) if (!c.gone) for (const l of c.layers) for (const k of l) if (k === kind) n++; return n; }
+  private take(kind: number, count: number, withLocked = false) { return this.takeMulti([[kind, count]], withLocked); }
+  /** 一次拿走多种（魔法球整格用）：list = [种类, 个数]；prefer ≥ 0 = 先拿这格前排里的那几个，不够再按 层 → 格 顺序补。pk = 每个 pick 的种类 */
+  private takeMulti(list: [number, number][], withLocked = false, prefer = -1): { picks: [number, number, number][]; pk: number[]; ev: Ev[] } {
+    const picks: [number, number, number][] = [], pk: number[] = [], used = new Set<string>();
+    const add = (c: number, li: number, s: number, k: number) => { const id = c + ':' + li + ':' + s; if (used.has(id)) return false; used.add(id); picks.push([c, li, s]); pk.push(k); return true; };
+    for (const [kind, count] of list) {
+      let got = 0;
+      if (prefer >= 0) { const l = this.cells[prefer].layers[0]; for (let s = 0; s < l.length && got < count; s++) if (l[s] === kind && add(prefer, 0, s, kind)) got++; }
+      for (let li = 0; li < 9 && got < count; li++)
+        for (let c = 0; c < this.cells.length && got < count; c++) {
+          if (this.locked(c) && !(withLocked && !this.cells[c].gone)) continue;
+          const l = this.cells[c].layers[li]; if (!l) continue;
+          for (let s = 0; s < l.length && got < count; s++) if (l[s] === kind && add(c, li, s, kind)) got++;
+        }
+    }
     const ev: Ev[] = [];
     for (const [c, li, s] of picks) { const x = this.cells[c]; x.layers[li][s] = -1; x.ice![li][s] = 0; x.gift![li][s] = 0; if (x.bomb![li][s]) { if (li === 0) ev.push({ t: 'defuse', c, s, type: Math.floor(x.bomb![li][s] / 100) }); x.bomb![li][s] = 0; } }
     const nd = ev.length;
-    for (let k = 0; k < picks.length / this.groupOf(kind); k++) ev.push({ t: 'clear', c: -1, kind });
+    for (const [kind] of list) { const n = pk.filter(k => k === kind).length; for (let q = 0; q < n / this.groupOf(kind); q++) ev.push({ t: 'clear', c: -1, kind }); }
     const i0 = ev.length;
     for (let c = 0; c < this.cells.length; c++) {
       const x = this.cells[c], L = x.layers;
@@ -305,7 +332,7 @@ export class Board {
     this.cascade(ev, nd);
     ev.splice(nd, i0 - nd);   // 道具本身那几组只用来扣锁链 / 碎玻璃，不当成格子事件
     if (this.done()) ev.push({ t: 'win' });
-    return { picks, ev };
+    return { picks, pk, ev };
   }
   /** 磁铁：前排最多的一种，凑齐一组直接消（不够从后层拿；锁着的格不拿；宽格专用的种类拿 4 个） */
   magnet(): { kind: number; picks: [number, number, number][]; ev: Ev[] } | null {
@@ -318,9 +345,19 @@ export class Board {
   }
   /** 魔法：点中的那种商品（没锁的格里）按一组的倍数全部清掉 */
   wand(kind: number): { kind: number; picks: [number, number, number][]; ev: Ev[] } | null {
-    const g = this.groupOf(kind); const n = this.counts().get(kind) || 0; if (n < g || kind < 0) return null;
-    const r = this.take(kind, Math.floor(n / g) * g);
+    const g = this.groupOf(kind); const n = this.countAll(kind); if (n < g || kind < 0) return null;   // 用户 12-04 09:33：锁链格 / 冰里的同种也一起清（原来只数没锁的格 → 不够一组就点不了、一直晃）
+    const r = this.take(kind, Math.floor(n / g) * g, true);
     return { kind, picks: r.picks, ev: r.ev };
+  }
+  /** 魔法球（用户 12-04 09:54）：点一格 → 这格前排里每一种商品各消一组（这格里的先算，不够从场上别处补，锁链格 / 冰里的也算）。
+   *  没有重复：前排 2 个消 6 个、3 个消 9 个；这格里有 2 个一样的 = 那种只消一组。场上凑不够一组的那种跳过；一种都凑不够 = null */
+  wandCell(c: number): { kind: number; pk: number[]; picks: [number, number, number][]; ev: Ev[] } | null {
+    const x = this.cells[c]; if (!x || x.gone) return null;
+    const list: [number, number][] = [];
+    for (const k of x.layers[0]) if (k >= 0 && k < 900 && !list.some(e => e[0] === k) && this.countAll(k) >= this.groupOf(k)) list.push([k, this.groupOf(k)]);
+    if (!list.length) return null;
+    const r = this.takeMulti(list, true, c);
+    return { kind: list[0][0], pk: r.pk, picks: r.picks, ev: r.ev };
   }
   /** 锤子：砸锁链 / 玻璃 / 卷帘门 / 冰 / 礼盒；砸普通商品 = 清掉这种的一组 */
   hammer(c: number, s: number): { what: string; kind: number; picks: [number, number, number][]; ev: Ev[] } | null {
@@ -331,9 +368,13 @@ export class Board {
     const k = x.layers[0][s]; if (k < 0) return null;
     if (x.ice![0][s] > 0) { x.ice![0][s] = 0; ev.push({ t: 'ice', c, s, left: 0 }); this.settle(c, ev); this.cascade(ev, 1); if (this.done()) ev.push({ t: 'win' }); return { what: 'ice', kind: k, picks: [], ev }; }
     if (x.gift![0][s]) { x.gift![0][s] = 0; ev.push({ t: 'gift', c, s, kind: k }); this.settle(c, ev); this.cascade(ev, 1); if (this.done()) ev.push({ t: 'win' }); return { what: 'gift', kind: k, picks: [], ev }; }
+    return null;   // 用户 12-04 09:33：锤子只砸障碍，点普通商品不消一组（道具分工：磁铁自动凑一组 / 锤子拆障碍 / 魔法球全场清一种）
+  }
+  /** 点中的这个一定拿走，再按顺序补齐一组（对战磁铁借这条路；原锤子砸商品）；锁链 / 玻璃按「消了一组」算 */
+  pickGroup(c: number, s: number): { what: string; kind: number; picks: [number, number, number][]; ev: Ev[] } | null {
+    const x = this.cells[c]; if (this.locked(c)) return null; const k = x.layers[0][s]; if (k < 0) return null;
     const g = this.groupOf(k);
     if ((this.counts().get(k) || 0) < g) return null;
-    // 点中的这个一定拿走，再按顺序补齐一组；锁链 / 玻璃按「消了一组」算
     const pre: Ev[] = []; if (x.bomb![0][s]) { pre.push({ t: 'defuse', c, s, type: Math.floor(x.bomb![0][s] / 100) }); x.bomb![0][s] = 0; }
     x.layers[0][s] = -1; x.ice![0][s] = 0; x.gift![0][s] = 0;
     const r = this.take(k, g - 1);
@@ -452,7 +493,7 @@ export function rollout(b0: Board, r: () => number, noise: number): Mv[] | null 
 /** 每种新东西第一次出现的关（那关是松关 + 开场教一次） */
 /** v20：首次出现关从内容总时间线读（tools/content_timeline.py → Timeline.ts，经营循环设计稿 §15），这里不再手写关号 */
 export const INTRO = TL_INTRO;
-DAILY_MAX_INTRO = INTRO.shutter;
+DAILY_MAX_INTRO = 6;   // 每日挑战解锁：打过第 6 个整理关 = 主页第 10 关开（用户 12-18：没教过的机制也能自己玩明白，不等卷帘门教完；盘面机制不变，DAILY_FEATS）
 export const NEW_FEATS = ['wide', 'bombLock', 'catSame', 'bombTime', 'flip', 'catMix', 'bombBoom'] as const;
 const TEACH_AT: Record<number, Teach> = {};
 for (const k of ['lock', 'shape', 'column', 'ice', 'gift', 'shutter', 'temp', 'mystery', 'slide', 'glass', 'steps', 'orders', ...NEW_FEATS, 'belt'] as Teach[]) TEACH_AT[(INTRO as any)[k]] = k;
@@ -935,6 +976,8 @@ export function makeCoop(seed: number, diff: number, goodsN: number): CoopLevel 
 // ---------------- v16 营业关（docs\经营循环设计稿.md §12.3）----------------
 // plan = 这一关要卖的菜，每道 = 3 个食材种类号（≥ ING）。货架 = 这些食材 + 约 K/2 组普通商品（非食物），每格 2 层。
 // 顾客点菜规则（游戏和机器人共用）：从还没卖的菜里挑「前排凑得最齐」的那道（同分取先的）。机器人能全部卖完才要这张盘面。
+/* 12-12 去三消（docs\做菜-难度分层-订单与摊位.md 用户 12-11 14:24–14:28 定方向）：营业关货架不再放普通商品、不再三消。
+ *  货架 = 本关原料 + 余量 + 无关食材（干扰，cookDecoys 挑）；机器人 cookRun 只挖不凑三消，无关食材全留在货架上也能卖完才要这张盘面 */
 export const COOK_TOP = 410;   // 营业关货架上面留给顾客 + 灶台的高度（stage 坐标，从顶边算）
 export interface CookLevel extends Level { plan: number[][]; cookSteps: number }
 export function cookPick(b: Board, left: number[][]): number {
@@ -943,7 +986,7 @@ export function cookPick(b: Board, left: number[][]): number {
   return best;
 }
 /** 机器人营业（v18：一块 3 格案板）：2 位顾客；案板只放当前目标那道菜的原料，放齐 = 做好 + 拖给顾客（算 1 步）；
- *  前排没有目标要的就换另一位（案板空的时候），都没有就按 scoredMoves 走一步。返回步数，卖不完 null */
+ *  前排没有目标要的就换另一位（案板空的时候），都没有就挖一步（12-12 去三消：cookDig，原来按 scoredMoves 走）。返回步数，卖不完 null */
 export function cookRun(b0: Board, plan: number[][], r: () => number, noise: number): number | null {
   const b = b0.clone(); const left = plan.map(p => p.slice()); const st: number[][] = [];
   const refill = () => { while (st.length < 2 && left.length) { const i = cookPick(b, left); st.push(left[i].slice()); left.splice(i, 1); } };
@@ -958,28 +1001,95 @@ export function cookRun(b0: Board, plan: number[][], r: () => number, noise: num
     let at = frontHas(need);
     if (!at && !bench.length) { for (let o = 0; o < st.length && !at; o++) if (o !== tgt) { const a2 = frontHas(st[o]); if (a2) { tgt = o; at = a2; } } }
     if (at) { const k = b.front(at[0])[at[1]]; if (!b.takeOut(at[0], at[1])) return null; bench.push(k); steps++; continue; }
-    const ms = scoredMoves(b, noise, r); if (!ms.length) return null;
-    const m = ms[0]; if (!b.move(m.fc, m.fs, m.tc, m.ts)) return null; steps++;
+    /* 12-12 去三消：前排没有要的 → 不再按 scoredMoves（三消评分）走，改成「挖」：cookDig 挑要的原料埋得最浅的那格，把前排挪到别的格空位。
+     *  当前目标的原料挖不到再挖另一位的。机器人只 takeOut 要用的原料、挪动不消任何东西 → 无关食材一个不清、全留在货架上，能走完 = 验证通过 */
+    let dg = cookDig(b, need, r, noise);
+    if (!dg) { const all: number[] = []; for (const q of st) all.push(...q); dg = cookDig(b, all, r, noise); }
+    if (!dg || !b.move(dg[0], dg[1], dg[2], dg[3])) return null;
+    steps++;
   }
   return null;
 }
-export function makeCook(seed: number, plan: number[][], goods: number[]): CookLevel {
-  const K = plan.length, G = Math.max(2, K);   // 普通商品组数 = 菜数（要挖、要腾地方，货架也更满）
+/* 12-12 去三消：挖一步（机器人 cookRun 和教学手 kitDigMove / cookHint 共用）。want = 要挖的原料种类。
+ *  挖哪格：后层有 want、压在上面的东西最少的那格（noise > 0 时加一点随机）；挪哪个：那格前排能拿的，优先不是 want 的；
+ *  挪到哪：别的格的空位，优先只有一层的格（不压住东西），避开后层埋着 want 的格（不然下一步又要挖回来），空位多的优先。
+ *  从不往正在挖的格里放。没格可挖 / 没空位返回 null */
+export function cookDig(b: Board, want: number[], r: () => number = Math.random, noise = 0): Mv | null {
+  const n = b.cells.length; let dc = -1, best = 1e9;
+  for (let c = 0; c < n; c++) {
+    if (b.locked(c)) continue;
+    const L = b.cells[c].layers; let cost = 0, hit = false;
+    for (let li = 0; li < L.length; li++) { if (li > 0 && L[li].some(k => k >= 0 && want.indexOf(k) >= 0)) { hit = true; break; } cost += L[li].filter(k => k >= 0).length; }
+    if (!hit || cost <= 0) continue;
+    const sc = cost + (noise ? r() * noise * 0.1 : 0);
+    if (sc < best) { best = sc; dc = c; }
+  }
+  if (dc < 0) return null;
+  const f = b.front(dc); let fs = -1;
+  for (const s of b.slotsOf(dc)) if (f[s] >= 0 && !b.blocked(dc, 0, s)) { if (fs < 0 || want.indexOf(f[fs]) >= 0) fs = s; }
+  if (fs < 0) return null;
+  const kind = f[fs]; let tc = -1, ts = -1, tsc = -1e9;
+  for (let c = 0; c < n; c++) {
+    if (c === dc || !b.canPlace(c) || !b.accepts(c, kind)) continue;
+    const g = b.front(c), L = b.cells[c].layers, sl = b.slotsOf(c);
+    const e = sl.find(s => g[s] < 0); if (e === undefined) continue;
+    const buried = L.slice(1).some(l => l.some(k => k >= 0 && want.indexOf(k) >= 0));
+    const sc = (L.length > 1 ? 0 : 20) - (buried ? 40 : 0) + sl.filter(s => g[s] < 0).length * 3 + (noise ? r() * noise * 0.5 : 0);
+    if (sc > tsc) { tsc = sc; tc = c; ts = e; }
+  }
+  return tc >= 0 ? [dc, fs, tc, ts] : null;
+}
+/* 12-12 去三消：食材大类（下标 = Shop.INGS 下标，ING_BASE = ING）。没有外形数据，按吃的种类分，只用来挑干扰「外形差得远 / 长得像」：
+ *  1 水果 2 蔬菜 3 海鲜 4 蛋奶 5 主食 6 调味 7 肉。新加食材要在末尾补一项（没补 = 大类 0，当成和谁都不像） */
+const ING_CAT = [1, 2, 1, 2, 1, 2, 3, 4, 4, 4, 5, 2, 5, 6, 7, 2, 2, 7, 2, 2, 2, 3, 6, 6, 7, 3, 4, 5, 7, 5, 3];
+/* 12-12 去三消：从第几天起干扰优先挑和本关食材同大类的（长得像，加难度）；之前优先挑不同大类的（差得远） */
+export const DECOY_NEAR_DAY = 12;
+/* 12-12 去三消：同一种干扰食材在货架上最多几个 */
+export const DECOY_MAX = 3;
+/* 12-12 去三消：营业关的干扰食材候选（按优先顺序，种类号 ≥ ING），makeCook 的 goods 传它。
+ *  need = 今天菜单（含本关订单）要用的全部原料种类号；own = 玩家已有的食材下标（Shop.own）。只从 own 里挑 need 用不到的；
+ *  排序：day < DECOY_NEAR_DAY 先不同大类、再按下标离本关原料远；之后先同大类、再按下标离得近。候选为空 = 这关不放干扰 */
+export function cookDecoys(day: number, need: number[], own: number[]): number[] {
+  const nIdx = need.filter(k => k >= ING && k < DISH_K).map(k => k - ING);
+  const cats = new Set(nIdx.map(i => ING_CAT[i] || 0));
+  const cand = Array.from(new Set(own.filter(i => i >= 0 && i < DISH_K - ING && nIdx.indexOf(i) < 0)));
+  const near = day >= DECOY_NEAR_DAY;
+  const dist = (i: number) => nIdx.length ? Math.min(...nIdx.map(j => Math.abs(i - j))) : 99;
+  const sc = (i: number) => { const same = cats.has(ING_CAT[i] || 0) ? 1 : 0; return (near ? same : 1 - same) * 100 + (near ? -dist(i) : dist(i)) + ((i * 7 + day * 13) % 31) / 100; };
+  return cand.sort((a, b) => sc(b) - sc(a)).map(i => i + ING);
+}
+/** opt（做菜系统设计稿 §6 ③，12-03）：extra = 余量原料（不凑成菜，放错 / 扔掉还有得补）；backIng = 原料放后排的比例（0–1，要先挪开挡路的；不给 = 和普通商品一起随机） */
+export function makeCook(seed: number, plan: number[][], goods: number[], opt: { extra?: number[]; backIng?: number; maxN?: number } = {}): CookLevel {
+  const maxN = opt.maxN || 18;   // 奇幻营业关木箱皮：最多 maxN 个箱子（2 排 × 3 = 6）；超了就少放普通商品组（原料一个不少）
+  const K = plan.length; let G = Math.max(2, K);
+  if (opt.maxN) { const nIng = plan.reduce((a, p) => a + p.length, 0) + (opt.extra ? opt.extra.length : 0); G = Math.max(1, Math.min(G, Math.floor((maxN * 4.4 - nIng) / 3))); }   // 普通商品组数 = 菜数（要挖、要腾地方，货架也更满）
+  /* 12-12 去三消：goods 改成「无关食材」候选（cookDecoys 排好优先顺序，种类号 ≥ ING 且 < DISH_K）；< ING 的普通商品不再放（旧调用传 COOK_GOODS = 这关不放干扰）。
+   *  干扰个数 D0 = 原来普通商品的个数（G 组 × 3，maxN 时按箱数压过），每种最多 DECOY_MAX 个；用前 nK 种（约每种 2 个）。
+   *  前 200 次尝试放满 D0，之后逐步少放（2/3 → 1/3 → 0）兜底，原料一个不少。食材 ≥ ING 本来就不三消（layerClears），同层 3 个一样的盘面照旧丢掉（免得看着像能消） */
+  const dk = goods.filter(k => k >= ING && k < DISH_K);
+  const D0 = Math.min(G * 3, dk.length * DECOY_MAX);
   for (let attempt = 0; attempt < 400; attempt++) {
     const r = rng(seed * 7919 + attempt * 104729 + 3);
-    const gk = shuffle(goods.slice(), r).slice(0, G); while (gk.length < G) gk.push(goods[gk.length % goods.length]);
-    const items: number[] = []; for (const p of plan) items.push(...p); for (const k of gk) items.push(k, k, k);
-    const T = items.length; let N = Math.max(4, Math.min(18, Math.ceil(T / 4.4) + (attempt >= 200 ? 1 : 0)));
+    const D = attempt < 200 ? D0 : attempt < 300 ? Math.floor(D0 * 2 / 3) : attempt < 360 ? Math.floor(D0 / 3) : 0;
+    const nK = Math.min(dk.length, Math.max(1, Math.ceil(D / 2)));
+    const ings: number[] = []; for (const p of plan) ings.push(...p); if (opt.extra) ings.push(...opt.extra);
+    const gi: number[] = []; for (let i = 0; i < D; i++) gi.push(dk[i % nK]);
+    const items = ings.concat(gi);
+    const T = items.length; let N = Math.max(opt.maxN ? Math.min(4, maxN) : 4, Math.min(maxN, Math.ceil(T / 4.4) + (attempt >= 200 ? 1 : 0)));
     const frontN = Math.min(3 * N - 3, Math.ceil(T * 0.52)), backN = T - frontN; if (backN > 3 * N || backN < 0) continue;
     const fC = Array(N).fill(0), bC = Array(N).fill(0);
     for (let k = 0, g = 0; k < frontN && g < 9999; g++) { const c = ri(r, 0, N - 1); if (fC[c] < 3) { fC[c]++; k++; } }
     for (let k = 0, g = 0; k < backN && g < 9999; g++) { const c = ri(r, 0, N - 1); if (bC[c] < 3 && fC[c] > 0) { bC[c]++; k++; } }
     if (fC.reduce((a, b) => a + b, 0) + bC.reduce((a, b) => a + b, 0) !== T) continue;
-    shuffle(items, r); let ip = 0;
+    let fL: number[], bL: number[];
+    if (opt.backIng === undefined) { shuffle(items, r); fL = items.slice(0, frontN); bL = items.slice(frontN); }
+    else { const bI = Math.min(ings.length, backN, Math.max(backN - gi.length, Math.round(ings.length * opt.backIng))); const si = shuffle(ings.slice(), r), sg = shuffle(gi.slice(), r);
+      bL = shuffle(si.slice(0, bI).concat(sg.slice(0, backN - bI)), r); fL = shuffle(si.slice(bI).concat(sg.slice(backN - bI)), r); }
+    let fp = 0, bp = 0;
     const cells: Cell[] = [];
     for (let c = 0; c < N; c++) {
       const L: Layer[] = [];
-      for (const cnt of [fC[c], bC[c]]) { if (!cnt && L.length) break; const l = [-1, -1, -1]; for (const s of shuffle([0, 1, 2], r).slice(0, cnt)) l[s] = items[ip++]; L.push(l); }
+      for (const [li, cnt] of [[0, fC[c]], [1, bC[c]]]) { if (!cnt && L.length) break; const l = [-1, -1, -1]; for (const s of shuffle([0, 1, 2], r).slice(0, cnt)) l[s] = li ? bL[bp++] : fL[fp++]; L.push(l); }
       cells.push(copyCell({ layers: L }));
     }
     if (cells.some(x => x.layers.some(l => isTriple(l)))) continue;
